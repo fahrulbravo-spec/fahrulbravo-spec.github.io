@@ -4835,6 +4835,16 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
 
       c.innerHTML = `
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+          <!-- Ekspor & Impor Konfigurasi -->
+          <div class="lg:col-span-2 bg-white dark:bg-pb-darkCard border border-pb-border dark:border-pb-darkBorder rounded-2xl p-4 space-y-3 text-xs">
+            <h2 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="file-json" class="w-4 h-4 text-pb-blue"></i>Ekspor & impor konfigurasi</h2>
+            <p class="text-slate-500">Satu file .json berisi logo, nama, tema, warna, tata letak, dan seluruh data dashboard. File ini juga memuat pengaturan sinkronisasi, jadi jangan dibagikan sembarangan.</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="exportConfigJson()" class="px-3.5 py-2 rounded-xl bg-pb-navy hover:bg-pb-blue text-white font-bold">Ekspor .json</button>
+              <label class="px-3.5 py-2 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold cursor-pointer">Impor .json<input type="file" accept="application/json,.json" onchange="importConfigJson(event)" class="hidden" /></label>
+            </div>
+          </div>
+
           <!-- Identitas & Logo -->
           <div class="bg-white dark:bg-pb-darkCard border border-pb-border dark:border-pb-darkBorder rounded-2xl p-4 space-y-3">
             <h2 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="palette" class="w-4 h-4 text-pb-navy dark:text-sky-400"></i>Identitas & Logo Aplikasi</h2>
@@ -4961,10 +4971,10 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
               <button type="button" onclick="saveDriveSettings(); window.ProyekKuDrive?.connectAndAutoLoad();" class="px-3 py-1.5 rounded-xl bg-pb-sky hover:bg-pb-blue text-white font-bold">Hubungkan & Auto-Load</button>
               <button type="button" onclick="window.ProyekKuDrive?.upload(true)" class="px-3 py-1.5 rounded-xl bg-pb-blue hover:bg-pb-navy text-white font-bold">Simpan ke Drive</button>
               <button type="button" onclick="window.ProyekKuDrive?.download(true)" class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">Muat dari Drive</button>
-              <button type="button" onclick="window.ProyekKuDrive?.exportJson()" class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">Unduh JSON Backup</button>
+              <button type="button" onclick="exportConfigJson()" class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">Unduh JSON Backup</button>
               <label class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
                 Impor JSON
-                <input type="file" accept="application/json,.json" onchange="window.ProyekKuDrive?.importJson(event)" class="hidden" />
+                <input type="file" accept="application/json,.json" onchange="importConfigJson(event)" class="hidden" />
               </label>
             </div>
           </div>
@@ -5027,6 +5037,59 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       document.getElementById('out-' + key).textContent = value + ' px';
       applyBrandLogo();
     }
+
+    const PREF_KEY = /^(npc_palette|npc_color_.+|mx_order)$/;
+
+    window.exportConfigJson = function () {
+      try {
+        const preferences = {};
+        Object.keys(localStorage).filter(k => PREF_KEY.test(k)).forEach(k => { preferences[k] = localStorage.getItem(k); });
+        const payload = JSON.stringify({ app: 'ProyekKu', version: 2, exportedAt: new Date().toISOString(), state: window.state, preferences }, null, 2);
+        const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+        const a = Object.assign(document.createElement('a'), { href: url, download: 'proyekku_konfigurasi_' + new Date().toLocaleDateString('sv-SE') + '.json' });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Konfigurasi berhasil diekspor.');
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal mengekspor konfigurasi.');
+      }
+    };
+
+    window.importConfigJson = function (event) {
+      const input = event.target;
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        input.value = '';
+        let data, incoming;
+        try {
+          data = JSON.parse(String(reader.result));
+          incoming = data.state || data;
+          if (!Array.isArray(incoming.projects) || !Array.isArray(incoming.tasks)) throw new Error('Bukan file ProyekKu');
+        } catch (err) {
+          showToast('File ini bukan konfigurasi dashboard yang valid.');
+          return;
+        }
+        openConfirmModal('Impor konfigurasi?', 'Semua data dan pengaturan di browser ini akan diganti dengan isi file. Ekspor dulu jika ingin menyimpan data yang sekarang.', 'Impor', () => {
+          try {
+            window.syncStateFromExternal(incoming);
+            localStorage.setItem('proyekku_pb_v1', JSON.stringify(window.state));
+            localStorage.setItem('proyekku_pb_initialized_v1', '1');
+            Object.entries(data.preferences || {}).forEach(([k, v]) => { if (PREF_KEY.test(k)) localStorage.setItem(k, String(v)); });
+            showToast('Konfigurasi diimpor. Memuat ulang...');
+            setTimeout(() => location.reload(), 700);
+          } catch (err) {
+            console.error(err);
+            showToast('Impor gagal disimpan. Penyimpanan browser mungkin penuh.');
+          }
+        });
+      };
+      reader.readAsText(file);
+    };
 
     function handleBrandLogoUpload(ev) {
       const f = ev.target.files?.[0];
