@@ -1650,7 +1650,11 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       applyTheme();
       applyFontScale();
       applyBrandLogo();
+      const q = document.getElementById('gantt-quick-title'), typed = q?.value, focused = !!q && document.activeElement === q;
       renderActiveView();
+      const q2 = document.getElementById('gantt-quick-title');
+      if (q2 && typed) q2.value = typed;
+      if (q2 && focused) q2.focus();
     };
 
     /* =========================================================================
@@ -3351,7 +3355,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       if (ev) ev.preventDefault();
       const input = document.getElementById('gantt-quick-title');
       const title = input ? input.value.trim() : '';
-      if (!title) return;
+      if (!title) { showToast('Isi judul tugas dulu.'); input?.focus(); return; }
       const projId = projectId || (state.selectedProjectId !== 'all' ? state.selectedProjectId : (state.projects[0]?.id || ''));
       const projTasks = state.tasks.filter(t => t.projectId === projId);
       const lastTask = projTasks[projTasks.length - 1];
@@ -5475,7 +5479,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       ev.preventDefault();
       const id = document.getElementById('task-id').value;
       const title = document.getElementById('task-title').value.trim();
-      if (!title) return;
+      if (!title) { showToast('Judul tugas belum diisi.'); return; }
 
       const status = document.getElementById('task-status').value || 'todo';
       let progress = Math.min(100, Math.max(0, Number(document.getElementById('task-progress').value) || 0));
@@ -5536,7 +5540,8 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       saveState();
       closeTaskModal();
       renderActiveView();
-      showToast(id ? 'Tugas diperbarui.' : 'Tugas baru tersimpan.');
+      const hidden = !getFilteredTasks().some(t => t.id === payload.id);
+      showToast((id ? 'Tugas diperbarui.' : 'Tugas baru tersimpan.') + (hidden ? ' Tidak tampil karena filter, pencarian, atau pilihan proyek yang aktif.' : ''));
     }
 
     function deleteCurrentTask() {
@@ -6766,6 +6771,22 @@ let edit = false;
 MX.atur = () => { edit = !edit; redraw(); };
 MX.all = () => { Object.assign(F, { q: '', a: '', s: '', j: '', g: '' }); CF = {}; tab = 'data'; redraw(); };
 MX.grp = k => { F.g = F.g === k ? '' : k; tab = 'data'; redraw(); };
+MX.clear = () => {
+  const items = scope(), n = items.length; if (!n) return;
+  const p = state.projects.find(x => x.id === state.selectedProjectId);
+  openConfirmModal('Hapus semua data material?',
+    `${n} data material ${p ? `pada proyek "${p.name}"` : 'dari semua proyek'} akan dihapus, termasuk yang tidak tampil karena filter. Jika sinkronisasi online aktif, data di perangkat lain ikut terhapus. Untuk cadangan lengkap, kosongkan filter lalu Ekspor Excel dulu.`,
+    `Hapus ${n} data`, () => {
+      const ids = new Set(items.map(m => m.id));
+      state.materialArrivals = state.materialArrivals.filter(m => !ids.has(m.id));
+      Object.assign(F, { q: '', a: '', s: '', j: '', m: '', g: '' }); CF = {};
+      saveState(); redraw();
+      showToast(`${n} data material dihapus`, () => {
+        state.materialArrivals = [...items, ...state.materialArrivals.filter(m => !ids.has(m.id))];
+        saveState(); redraw();
+      });
+    });
+};
 const GROUPS = [['late', 'Belum datang, terlambat', 'bg-rose-500'], ['wait', 'Belum datang, sesuai jadwal', 'bg-slate-400'], ['qc', 'Datang, belum inspeksi', 'bg-sky-400'], ['ok', 'Inspeksi OK', 'bg-emerald-400'], ['ng', 'Inspeksi NG', 'bg-amber-400']];
 const group = m => { const x = calc(m); return !x.in_ ? (x.late ? 'late' : 'wait') : m.status === 'Lolos QC' ? 'ok' : m.status === 'NG' ? 'ng' : 'qc'; };
 let gOpen = true, gPx = 28;
@@ -6837,7 +6858,7 @@ renderMaterialMonitoringView = c => {
       <div class="flex flex-wrap gap-2"><button onclick="MX.all()" aria-pressed="${!F.g}" class="flex items-center gap-2 px-2 py-1 rounded-md ${!F.g ? 'bg-white/25' : 'hover:bg-white/10'}"><i class="w-3 h-3 rounded-sm bg-white"></i>Semua Item <b>${base.length}</b></button>${GROUPS.map(([k, l, col]) => `<button onclick="MX.grp('${k}')" aria-pressed="${F.g === k}" class="flex items-center gap-2 px-2 py-1 rounded-md ${F.g === k ? 'bg-white/25' : 'hover:bg-white/10'}"><i class="w-3 h-3 rounded-sm ${col}"></i>${l} <b>${cnt(k)}</b></button>`).join('')}</div></div>`],
     sup: ['Supplier, paling banyak terlambat di atas', `<div class="${card} grid md:grid-cols-2 gap-x-6 p-2 max-h-72 overflow-auto">${stats.map(x => `<button data-s="${E(x.s)}" onclick="MX.sup(this)" class="flex items-center gap-3 p-2 text-left ${line} ${F.s === x.s ? 'bg-sky-100 dark:bg-slate-700' : ''}"><span class="flex-1 min-w-0"><span class="block truncate font-semibold">${E(x.s)}</span><span class="flex h-1.5 mt-1 bg-slate-200 dark:bg-slate-700"><i class="bg-emerald-500" style="width:${x.p}%"></i><i class="bg-rose-500" style="width:${x.bl / x.t * 100}%"></i></span></span><span class="w-24">${x.d}/${x.t} datang<br><b>${x.p}%</b></span><span class="w-20 text-right text-rose-600">${x.l ? x.l + ' terlambat' : ''}</span></button>`).join('') || 'Belum ada supplier.'}</div>`],
     filter: ['Cari dan saring', `<div class="flex flex-wrap gap-2"><input id="mx-q" class="${ctl} flex-1 min-w-[200px]" placeholder="Cari part, nomor, supplier..." value="${E(F.q)}" onchange="MX.filter('q',this.value)">${pick('a', 'Semua Kedatangan', ['Belum Datang', 'Sudah Datang'])}${pick('s', `Semua Supplier (${sups.length})`, sups)}${pick('j', 'Semua Status Jadwal', ['Belum datang, terlambat', 'Belum datang, sesuai jadwal', 'Datang terlambat', 'Datang tepat waktu'])}</div>`],
-    table: [`Data penerimaan (${shown.length})`, `<div class="flex justify-end gap-2">${full && Object.values(CF).some(Boolean) ? `<button class="${ctl}" onclick="MX.reset()">Reset filter kolom</button>` : ''}<button class="${ctl}" onclick="MX.view()">${full ? 'Tampilan ringkas' : 'Tampilan Excel'}</button></div>` + (full ? table(heads(base), quickRow() + shown.map(row).join('')) : list(shown))]
+    table: [`Data penerimaan (${shown.length})`, `<div class="flex flex-wrap justify-end gap-2"><button class="${ctl} mr-auto !border-rose-500 text-rose-600 font-bold disabled:opacity-40" onclick="MX.clear()" ${all.length ? '' : 'disabled'}>Hapus Semua Data</button>${full && Object.values(CF).some(Boolean) ? `<button class="${ctl}" onclick="MX.reset()">Reset filter kolom</button>` : ''}<button class="${ctl}" onclick="MX.view()">${full ? 'Tampilan ringkas' : 'Tampilan Excel'}</button></div>` + (full ? table(heads(base), quickRow() + shown.map(row).join('')) : list(shown))]
   };
   const body = tab === 'data' ? order.map(k => `<section class="space-y-2"><div class="flex justify-between font-bold"><span>${sec[k][0]}</span>${edit ? `<span><button class="${ctl}" aria-label="Naikkan" onclick="MX.move('${k}',-1)">↑</button> <button class="${ctl}" aria-label="Turunkan" onclick="MX.move('${k}',1)">↓</button></span>` : ''}</div>${sec[k][1]}</section>`).join('')
     : tab === 'rekap' ? table(['Supplier', 'Total', 'Datang', 'Belum', 'Terlambat', 'OK', 'NG', 'Progres'], stats.map(x => `<tr>${[E(x.s), x.t, x.d, x.t - x.d, x.l, x.ok, x.ng, x.p + '%'].map(v => td(v)).join('')}</tr>`).join(''))
@@ -7620,19 +7641,40 @@ async function start() {
     try {
       await F.setDoc(ref, { payload: now, updatedAt: F.serverTimestamp(), by: auth.currentUser.email });
       localStorage.removeItem('npc_fb_push');
+      remember(now);
       say('Tersimpan online');
     } catch (e) { console.error(e); last = null; say('Gagal menyimpan'); }
   };
 
   // Mengembalikan true jika halaman perlu dimuat ulang
+  // ID yang sudah ada di server; data lokal di luar daftar ini berarti belum terkirim
+  const KNOWN = 'npc_fb_known_ids';
+  const LISTS = ['tasks', 'materialArrivals', 'importantDates', 'costEntries', 'projects'];
+  const remember = payload => {
+    const { s } = JSON.parse(payload);
+    localStorage.setItem(KNOWN, JSON.stringify(Object.fromEntries(LISTS.map(k => [k, (s[k] || []).map(x => x.id)]))));
+  };
+  const unsentItems = () => {
+    const known = JSON.parse(localStorage.getItem(KNOWN) || 'null');
+    return LISTS.map(k => [k, known?.[k] ? (window.state[k] || []).filter(x => x.id && !known[k].includes(x.id)) : []]);
+  };
+
   const apply = payload => {
     remote = payload;
+    const unsent = unsentItems();
     const { s, p = {} } = JSON.parse(payload);
     window.syncStateFromExternal(s);
     const changed = Object.entries(p).filter(([k, v]) => PREF.test(k) && localStorage.getItem(k) !== v);
     changed.forEach(([k, v]) => localStorage.setItem(k, v));
+    remember(payload);
+    last = snapshot(); // diambil sebelum tugas dikembalikan, supaya ikut terkirim
+    let added = false;
+    unsent.forEach(([k, items]) => {
+      const missing = items.filter(t => !window.state[k].some(x => x.id === t.id));
+      if (missing.length) { window.state[k].push(...missing); added = true; }
+    });
+    if (added) { saveState(); renderActiveView(); }
     if (changed.length) { location.reload(); return true; }
-    last = snapshot();
     return false;
   };
 
