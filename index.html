@@ -1854,7 +1854,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       });
       if (state.notifications.length > 100) state.notifications = state.notifications.slice(0, 100);
       updateNotifBadge();
-      pushFloatingPopup(title, message, type);
+      pushFloatingPopup(title, message, type); window.playNotifSound?.();
       if (state.browserNotifEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try { new Notification(title, { body: message }); } catch (_) {}
       }
@@ -4867,6 +4867,13 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
             </div>
           </div>
 
+          <!-- Suara notifikasi -->
+          <div class="bg-white dark:bg-pb-darkCard border border-pb-border dark:border-pb-darkBorder rounded-2xl p-4 space-y-3 text-xs">
+            <h2 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="volume-2" class="w-4 h-4 text-pb-blue"></i>Suara notifikasi</h2>
+            <label class="flex items-center gap-2 font-semibold"><input type="checkbox" ${localStorage.getItem('npc_sound') === '0' ? '' : 'checked'} onchange="localStorage.setItem('npc_sound', this.checked ? '1' : '0')" />Bunyikan saat ada notifikasi</label>
+            <button type="button" onclick="playNotifSound(true)" class="px-3.5 py-2 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold">Coba suara</button>
+          </div>
+
           <!-- Departemen -->
           <div class="bg-white dark:bg-pb-darkCard border border-pb-border dark:border-pb-darkBorder rounded-2xl p-4 space-y-3">
             <h2 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="users" class="w-4 h-4 text-pb-blue"></i>Departement / Sub Project Leader</h2>
@@ -4881,6 +4888,16 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
                   ${DEPARTMENTS.length > 1 ? `<button type="button" onclick="removeDepartmentByIndex(${i})" class="text-slate-400 hover:text-red-600 font-bold" aria-label="Hapus">&times;</button>` : ''}
                 </span>
               `).join('')}
+            </div>
+            <div class="pt-3 border-t border-pb-border dark:border-pb-darkBorder space-y-3">
+              <h3 class="text-sm font-extrabold">Nama PIC</h3>
+              <form onsubmit="addPic(event)" class="flex gap-2">
+                <input id="new-pic-input" type="text" placeholder="Tambah nama PIC..." class="flex-1 px-3 py-2 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder" />
+                <button type="submit" class="px-3.5 py-2 rounded-xl bg-pb-blue text-white font-bold">Tambah</button>
+              </form>
+              <div class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                ${(state.picNames || []).map((n, i) => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder text-[11px] font-semibold">${escapeHtml(n)}<button type="button" onclick="removePic(${i})" class="text-slate-400 hover:text-red-600 font-bold" aria-label="Hapus">&times;</button></span>`).join('')}
+              </div>
             </div>
           </div>
 
@@ -5111,6 +5128,24 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       applyBrandLogo();
       renderActiveView();
       showToast('Logo dikembalikan ke bawaan.');
+    }
+
+    function addPic(ev) {
+      ev.preventDefault();
+      const val = document.getElementById('new-pic-input').value.trim();
+      if (!val) return;
+      const list = state.picNames || [];
+      if (list.some(n => n.toLowerCase() === val.toLowerCase())) return showToast('Nama PIC tersebut sudah ada.');
+      state.picNames = [...list, val];
+      saveState();
+      renderActiveView();
+      showToast(`PIC "${val}" ditambahkan.`);
+    }
+
+    function removePic(idx) {
+      state.picNames = (state.picNames || []).filter((_, i) => i !== idx);
+      saveState();
+      renderActiveView();
     }
 
     function addDepartment(ev) {
@@ -7450,6 +7485,45 @@ const decorate = () => {
 };
 new MutationObserver(decorate).observe(view, { childList: true, subtree: true });
 decorate();
+})();
+</script>
+<style>
+  /* Menu kiri tetap di bawah header saat halaman digulir */
+  @media screen and (min-width:1024px){ #sidebar{position:sticky;top:4rem;bottom:auto;align-self:flex-start;height:calc(100vh - 4rem);overflow-y:auto;z-index:20} }
+</style>
+<datalist id="pic-list"></datalist>
+<script>
+(() => {
+  // Saran Nama PIC pada form tugas dan agenda
+  document.addEventListener('focusin', e => {
+    if (!e.target.matches('#task-assignee, #agenda-pic')) return;
+    document.getElementById('pic-list').replaceChildren(...(window.state.picNames || []).map(n => new Option(n, n)));
+    e.target.setAttribute('list', 'pic-list');
+  });
+  let ctx, pending = false, lastAt = 0;
+  const beep = () => {
+    [880, 1175].forEach((freq, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * 0.18;
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.25, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.3);
+    });
+  };
+  window.playNotifSound = (test = false) => {
+    if (!test && (localStorage.getItem('npc_sound') === '0' || Date.now() - lastAt < 1500)) return;
+    lastAt = Date.now();
+    ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'running') return beep();
+    pending = true;
+    ctx.resume().then(() => { if (pending) { pending = false; beep(); } });
+  };
+  // Browser baru mengizinkan suara setelah ada klik di halaman
+  document.addEventListener('pointerdown', () => {
+    if (ctx && ctx.state !== 'running') ctx.resume().then(() => { if (pending) { pending = false; beep(); } });
+  });
 })();
 </script>
 <!-- Sinkronisasi otomatis Firebase -->
