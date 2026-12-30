@@ -5078,7 +5078,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
           try {
             window.syncStateFromExternal(incoming);
             localStorage.setItem('proyekku_pb_v1', JSON.stringify(window.state));
-            localStorage.setItem('proyekku_pb_initialized_v1', '1');
+            localStorage.setItem('proyekku_pb_initialized_v1', '1'); localStorage.setItem('npc_fb_push', '1');
             Object.entries(data.preferences || {}).forEach(([k, v]) => { if (PREF_KEY.test(k)) localStorage.setItem(k, String(v)); });
             showToast('Konfigurasi diimpor. Memuat ulang...');
             setTimeout(() => location.reload(), 700);
@@ -7451,6 +7451,133 @@ const decorate = () => {
 new MutationObserver(decorate).observe(view, { childList: true, subtree: true });
 decorate();
 })();
+</script>
+<!-- Sinkronisasi otomatis Firebase -->
+<script type="module">
+// ====== ISI DARI FIREBASE CONSOLE (Project settings > Your apps) ======
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyALwEduOC88Sa84DGYQMeIefP30hBzq9jg',
+  authDomain: 'npc-dasboard.firebaseapp.com',
+  projectId: 'npc-dasboard',
+  appId: '1:116390903493:web:9c02b3d1dc9a29e3387aac'
+};
+// ======================================================================
+
+async function start() {
+  const gate = document.createElement('div');
+  const chip = document.createElement('button');
+  const css = document.createElement('style');
+  css.textContent = `@media print{.fb-ui{display:none!important}}
+  .fb-gate{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;background:#0f172a}
+  .fb-box{max-width:360px;width:100%;background:#fff;color:#0f172a;border-radius:16px;padding:24px;display:grid;gap:12px;font:14px Inter,sans-serif}
+  .fb-box button{padding:10px;border-radius:10px;border:1px solid #cbd5e1;font-weight:700}
+  .fb-box button:first-of-type{background:#004c97;color:#fff}
+  .fb-chip{position:fixed;left:12px;bottom:12px;z-index:9999;padding:6px 12px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font:600 11px Inter,sans-serif}`;
+  gate.className = 'fb-ui fb-gate';
+  chip.className = 'fb-ui fb-chip';
+  chip.hidden = true;
+  document.head.append(css);
+  document.body.append(gate, chip);
+
+  const show = (text, buttons = []) => {
+    gate.style.display = 'flex';
+    const box = document.createElement('div');
+    box.className = 'fb-box';
+    box.append(Object.assign(document.createElement('p'), { textContent: text }));
+    buttons.forEach(([label, fn]) => box.append(Object.assign(document.createElement('button'), { textContent: label, onclick: fn })));
+    gate.replaceChildren(box);
+  };
+  show('Memuat...');
+
+  const url = n => `https://www.gstatic.com/firebasejs/11.6.1/firebase-${n}.js`;
+  const [A, Au, F] = await Promise.all(['app', 'auth', 'firestore'].map(n => import(url(n))));
+  const app = A.initializeApp(FIREBASE_CONFIG, 'npc-sync');
+  const auth = Au.getAuth(app);
+  const ref = F.doc(F.getFirestore(app), 'proyekku_sync', 'utama');
+
+  // Tampilan yang berbeda per perangkat tidak ikut disinkronkan
+  const LOCAL = new Set(['activeView', 'searchQuery', 'filterDept', 'filterStatus', 'selectedProjectId', 'calendarMonth', 'miniCalMonth', 'materialCalMonth', 'materialProjectId', 'materialVariant', 'materialStatusFilter', 'materialViewMode', 'costProjectId', 'costVariant', 'boardMode', 'ganttZoom', 'focusRange', 'dashboardLayoutEdit', 'browserNotifPermission', 'cloudConfigJson', 'cloudRoomId', 'cloudAutoSync']);
+  const PREF = /^(npc_palette|npc_color_.+|mx_order)$/;
+  const snapshot = () => JSON.stringify({
+    s: Object.fromEntries(Object.entries(window.state).filter(([k]) => !LOCAL.has(k))),
+    p: Object.fromEntries(Object.keys(localStorage).filter(k => PREF.test(k)).sort().map(k => [k, localStorage.getItem(k)]))
+  });
+
+  let last = null, remote = null, timer = null, stop = null, ready = false;
+  const say = t => { chip.textContent = `${t} | Keluar`; };
+  const out = () => Au.signOut(auth);
+  chip.onclick = out;
+
+  const push = async () => {
+    const now = snapshot();
+    if (now === last) return;
+    if (new Blob([now]).size > 1000000) return say('Data lebih dari 1 MB, perkecil logo');
+    last = remote = now;
+    say('Menyimpan...');
+    try {
+      await F.setDoc(ref, { payload: now, updatedAt: F.serverTimestamp(), by: auth.currentUser.email });
+      localStorage.removeItem('npc_fb_push');
+      say('Tersimpan online');
+    } catch (e) { console.error(e); last = null; say('Gagal menyimpan'); }
+  };
+
+  // Mengembalikan true jika halaman perlu dimuat ulang
+  const apply = payload => {
+    remote = payload;
+    const { s, p = {} } = JSON.parse(payload);
+    window.syncStateFromExternal(s);
+    const changed = Object.entries(p).filter(([k, v]) => PREF.test(k) && localStorage.getItem(k) !== v);
+    changed.forEach(([k, v]) => localStorage.setItem(k, v));
+    if (changed.length) { location.reload(); return true; }
+    last = snapshot();
+    return false;
+  };
+
+  const join = () => {
+    localStorage.setItem('npc_fb_joined', FIREBASE_CONFIG.projectId);
+    ready = true;
+    gate.style.display = 'none';
+    chip.hidden = false;
+    say('Tersimpan online');
+    timer ||= setInterval(push, 1500);
+  };
+
+  const listen = () => F.onSnapshot(ref, { includeMetadataChanges: true }, snap => {
+    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+    const payload = snap.data()?.payload;
+    if (ready) { if (payload && payload !== remote && payload !== last) apply(payload); return; }
+    const joined = localStorage.getItem('npc_fb_joined') === FIREBASE_CONFIG.projectId;
+    const upload = () => { join(); push(); };
+    const use = () => {
+      localStorage.setItem('npc_fb_joined', FIREBASE_CONFIG.projectId);
+      if (!apply(payload)) join();
+    };
+    if (!payload) show('Belum ada data online. Jadikan data di perangkat ini sebagai data awal?', [['Unggah data ini', upload], ['Keluar', out]]);
+    else if (joined && localStorage.getItem('npc_fb_push')) upload();
+    else if (joined) use();
+    else show('Data online akan menggantikan data di browser ini.', [['Pakai data online', use], ['Keluar', out]]);
+  }, err => {
+    console.error(err);
+    clearInterval(timer);
+    show(`Gagal membuka data untuk ${auth.currentUser?.email}. Periksa Firestore Rules.`, [['Keluar', out]]);
+  });
+
+  const login = () => Au.signInWithPopup(auth, new Au.GoogleAuthProvider())
+    .catch(e => show(`Gagal masuk (${e.code}).`, [['Coba lagi', login]]));
+
+  Au.onAuthStateChanged(auth, user => {
+    stop?.();
+    clearInterval(timer);
+    stop = timer = null;
+    ready = false;
+    chip.hidden = true;
+    if (!user) return show('Masuk untuk membuka dashboard.', [['Masuk dengan Google', login]]);
+    show('Memuat data online...', [['Keluar', out]]);
+    stop = listen();
+  });
+}
+
+if (FIREBASE_CONFIG.apiKey) start().catch(e => console.error('Sinkronisasi Firebase:', e));
 </script>
 </body>
 </html>
