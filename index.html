@@ -1590,6 +1590,33 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
 
     let state = loadState();
     window.state = state;
+
+    // Penghapusan hanya disinkronkan jika benar-benar dilakukan pengguna.
+    // state.deletedIds: +waktu = dihapus, -waktu = dipulihkan.
+    function idsOf(v, out = new Set()) {
+      if (v && typeof v === 'object') {
+        if (v.id != null) out.add(String(v.id));
+        Object.values(v).forEach(x => idsOf(x, out));
+      }
+      return out;
+    }
+    function mergeTombs(a, b) {
+      const o = { ...a };
+      for (const [k, v] of Object.entries(b || {})) if (!o[k] || Math.abs(v) > Math.abs(o[k])) o[k] = v;
+      return o;
+    }
+    let tombs = state.deletedIds || {};
+    state.deletedIds = tombs;
+    let knownIds = idsOf(state);
+    function trackDeletes() {
+      const now = idsOf(state), del = mergeTombs(tombs, state.deletedIds);
+      const stamp = id => Math.max(Date.now(), Math.abs(del[id] || 0) + 1);
+      knownIds.forEach(id => { if (!now.has(id)) del[id] = stamp(id); });
+      now.forEach(id => { if (del[id] > 0) del[id] = -stamp(id); });
+      state.deletedIds = tombs = del;
+      knownIds = now;
+    }
+    window.npcTombs = { merge: mergeTombs, clear: () => { state.deletedIds = tombs = {}; } };
     let undoTimer = null;
     let undoSnapshot = null;
     let pendingDeleteProjectId = null;
@@ -1620,6 +1647,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
 
     function saveState() {
       try {
+        trackDeletes();
         state.departments = [...DEPARTMENTS];
         window.state = state;
         window.DEPARTMENTS = DEPARTMENTS;
@@ -1644,6 +1672,8 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       const merged = normalizeLoadedState({ ...state, ...incomingState, ...preserveKeys });
       state = merged;
       window.state = state;
+      state.deletedIds = tombs = mergeTombs(tombs, state.deletedIds);
+      knownIds = idsOf(state);
       DEPARTMENTS = [...state.departments];
       window.DEPARTMENTS = DEPARTMENTS;
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
@@ -5097,9 +5127,12 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         }
         openConfirmModal('Impor konfigurasi?', 'Semua data dan pengaturan di browser ini akan diganti dengan isi file. Ekspor dulu jika ingin menyimpan data yang sekarang.', 'Impor', () => {
           try {
+            const before = idsOf(state);
             window.syncStateFromExternal(incoming);
+            knownIds = before;
+            saveState();
             localStorage.setItem('proyekku_pb_v1', JSON.stringify(window.state));
-            localStorage.setItem('proyekku_pb_initialized_v1', '1'); localStorage.setItem('npc_fb_push', '1');
+            localStorage.setItem('proyekku_pb_initialized_v1', '1'); localStorage.setItem('npc_fb_push', String(Date.now()));
             Object.entries(data.preferences || {}).forEach(([k, v]) => { if (PREF_KEY.test(k)) localStorage.setItem(k, String(v)); });
             showToast('Konfigurasi diimpor. Memuat ulang...');
             setTimeout(() => location.reload(), 700);
@@ -6089,6 +6122,8 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
               };
             });
             if (parsedTasks.length) {
+              const seenId = new Set();
+              parsedTasks.forEach((t, i) => { if (seenId.has(t.id)) t.id += `_${i}`; seenId.add(t.id); });
               state.tasks = parsedTasks;
               const { taskByRowNum } = buildGanttHierarchy(state.tasks, true);
               state.tasks.forEach(t => {
@@ -6451,6 +6486,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
             if (!incoming || typeof incoming !== 'object') throw new Error('Struktur JSON tidak valid.');
             undoSnapshot = JSON.parse(JSON.stringify(window.state));
             window.syncStateFromExternal(incoming);
+            saveState();
             setDriveStatus('Backup JSON berhasil diimpor.');
             showToast('Backup JSON berhasil diimpor.', restoreUndoSnapshot);
           } catch (err) {
@@ -7611,14 +7647,6 @@ async function start() {
     buttons.forEach(([label, fn]) => box.append(Object.assign(document.createElement('button'), { textContent: label, onclick: fn })));
     gate.replaceChildren(box);
   };
-  show('Memuat...');
-
-  const url = n => `https://www.gstatic.com/firebasejs/11.6.1/firebase-${n}.js`;
-  const [A, Au, F] = await Promise.all(['app', 'auth', 'firestore'].map(n => import(url(n))));
-  const app = A.initializeApp(FIREBASE_CONFIG, 'npc-sync');
-  const auth = Au.getAuth(app);
-  const ref = F.doc(F.getFirestore(app), 'proyekku_sync', 'utama');
-
   // Tampilan yang berbeda per perangkat tidak ikut disinkronkan
   const LOCAL = new Set(['activeView', 'searchQuery', 'filterDept', 'filterStatus', 'selectedProjectId', 'calendarMonth', 'miniCalMonth', 'materialCalMonth', 'materialProjectId', 'materialVariant', 'materialStatusFilter', 'materialViewMode', 'costProjectId', 'costVariant', 'boardMode', 'ganttZoom', 'focusRange', 'dashboardLayoutEdit', 'browserNotifPermission', 'cloudConfigJson', 'cloudRoomId', 'cloudAutoSync']);
   const PREF = /^(npc_palette|npc_color_.+|mx_order)$/;
@@ -7627,55 +7655,117 @@ async function start() {
     p: Object.fromEntries(Object.keys(localStorage).filter(k => PREF.test(k)).sort().map(k => [k, localStorage.getItem(k)]))
   });
 
-  let last = null, remote = null, timer = null, stop = null, ready = false;
+  const setMode = m => { try { sessionStorage.setItem('npc_mode', m); } catch {} };
+  const goOffline = () => {
+    setMode('offline');
+    gate.style.display = 'none';
+    chip.hidden = false;
+    chip.textContent = 'Mode offline | Ganti mode';
+    chip.onclick = () => { setMode(''); location.reload(); };
+    try {
+      // Tandai hanya jika data benar-benar berubah selama offline
+      const base = snapshot();
+      const mark = () => { if (snapshot() !== base) localStorage.setItem('npc_was_offline', '1'); };
+      setInterval(mark, 1500);
+      addEventListener('pagehide', mark);
+    } catch (e) { console.warn(e); }
+  };
+  const toOffline = () => { setMode('offline'); location.reload(); };
+
+  let mode = null;
+  try { mode = sessionStorage.getItem('npc_mode'); } catch {}
+  if (mode === 'offline') return goOffline();
+  if (mode !== 'online') await new Promise(done => show('Pilih cara masuk ke dashboard.', [['Mode Online (masuk dengan Google)', done], ['Mode Offline (tanpa login)', goOffline]]));
+  if (gate.style.display === 'none') return;
+  setMode('online');
+  show('Memuat...', [['Pakai mode offline', toOffline]]);
+
+  const url = n => `https://www.gstatic.com/firebasejs/11.6.1/firebase-${n}.js`;
+  let A, Au, F;
+  try {
+    [A, Au, F] = await Promise.all(['app', 'auth', 'firestore'].map(n => import(url(n))));
+  } catch (e) {
+    console.error(e);
+    return show('Tidak bisa terhubung. Periksa koneksi internet.', [['Coba lagi', () => location.reload()], ['Pakai mode offline', goOffline]]);
+  }
+  const app = A.initializeApp(FIREBASE_CONFIG, 'npc-sync');
+  const auth = Au.getAuth(app);
+  const db = F.getFirestore(app);
+  const ref = F.doc(db, 'proyekku_sync', 'utama');
+
+  // Sinkronisasi gabungan: perubahan tiap perangkat digabung per item, bukan saling menimpa
+  let remote = null, seen = null, done = null, base = null, timer = null, stop = null, ready = false, busy = false;
   const say = t => { chip.textContent = `${t} | Keluar`; };
   const out = () => Au.signOut(auth);
   chip.onclick = out;
+  const BASE = 'npc_fb_base';
+  try { base = localStorage.getItem(BASE); } catch {}
+  const setBase = v => { base = v; try { localStorage.setItem(BASE, v); } catch { localStorage.removeItem(BASE); } };
 
-  const push = async () => {
-    const now = snapshot();
-    if (now === last) return;
-    if (new Blob([now]).size > 1000000) return say('Data lebih dari 1 MB, perkecil logo');
-    last = remote = now;
-    say('Menyimpan...');
-    try {
-      await F.setDoc(ref, { payload: now, updatedAt: F.serverTimestamp(), by: auth.currentUser.email });
-      localStorage.removeItem('npc_fb_push');
-      remember(now);
-      say('Tersimpan online');
-    } catch (e) { console.error(e); last = null; say('Gagal menyimpan'); }
+  const obj = v => v && typeof v === 'object' && !Array.isArray(v);
+  const stable = v => JSON.stringify(v, (k, x) => obj(x) ? Object.fromEntries(Object.entries(x).sort()) : x);
+  const eq = (a, b) => stable(a) === stable(b);
+  const list = v => Array.isArray(v) && v.every(x => x && x.id != null);
+  const merge = (b, m, t, gone) => {
+    if (eq(m, t)) return m;
+    if (list(m) && list(t)) {
+      const [B, M, T] = [b, m, t].map(l => new Map((list(l) ? l : []).map(x => [x.id, x])));
+      // Pakai urutan lokal jika urutan di server tidak berubah
+      const [P, Q] = [...T.keys()].join() === [...B.keys()].join() ? [M, T] : [T, M];
+      return [...new Set([...P.keys(), ...Q.keys()])].map(id => {
+        if (gone(id)) return undefined;
+        const y = M.get(id), z = T.get(id);
+        return y && z ? merge(B.get(id), y, z, gone) : y || z; // tidak ada di satu sisi TIDAK berarti dihapus
+      }).filter(Boolean);
+    }
+    if (obj(m) && obj(t)) return Object.fromEntries([...new Set([...Object.keys(t), ...Object.keys(m)])].map(k => [k, merge(b?.[k], m[k], t[k], gone)]));
+    if (eq(t, b)) return m;
+    if (eq(m, b)) return t;
+    return m;
+  };
+  const mergeAll = (b, m, t) => {
+    const del = window.npcTombs.merge(m.s?.deletedIds, t.s?.deletedIds);
+    const out = merge(b, m, t, id => del[id] > 0);
+    return { ...out, s: { ...out.s, deletedIds: del } };
   };
 
-  // Mengembalikan true jika halaman perlu dimuat ulang
-  // ID yang sudah ada di server; data lokal di luar daftar ini berarti belum terkirim
-  const KNOWN = 'npc_fb_known_ids';
-  const LISTS = ['tasks', 'materialArrivals', 'importantDates', 'costEntries', 'projects'];
-  const remember = payload => {
-    const { s } = JSON.parse(payload);
-    localStorage.setItem(KNOWN, JSON.stringify(Object.fromEntries(LISTS.map(k => [k, (s[k] || []).map(x => x.id)]))));
-  };
-  const unsentItems = () => {
-    const known = JSON.parse(localStorage.getItem(KNOWN) || 'null');
-    return LISTS.map(k => [k, known?.[k] ? (window.state[k] || []).filter(x => x.id && !known[k].includes(x.id)) : []]);
-  };
-
-  const apply = payload => {
-    remote = payload;
-    const unsent = unsentItems();
-    const { s, p = {} } = JSON.parse(payload);
+  const applyLocal = json => {
+    const { s, p = {} } = JSON.parse(json);
     window.syncStateFromExternal(s);
     const changed = Object.entries(p).filter(([k, v]) => PREF.test(k) && localStorage.getItem(k) !== v);
     changed.forEach(([k, v]) => localStorage.setItem(k, v));
-    remember(payload);
-    last = snapshot(); // diambil sebelum tugas dikembalikan, supaya ikut terkirim
-    let added = false;
-    unsent.forEach(([k, items]) => {
-      const missing = items.filter(t => !window.state[k].some(x => x.id === t.id));
-      if (missing.length) { window.state[k].push(...missing); added = true; }
-    });
-    if (added) { saveState(); renderActiveView(); }
-    if (changed.length) { location.reload(); return true; }
-    return false;
+    return changed.length > 0;
+  };
+
+  const sync = async () => {
+    if (!ready || busy || (snapshot() === done && remote === seen)) return;
+    busy = true;
+    try {
+      let used, result;
+      const force = Date.now() - Number(localStorage.getItem('npc_fb_push')) < 600000; // hanya sesaat setelah impor konfigurasi
+      await F.runTransaction(db, async tx => {
+        const server = (await tx.get(ref)).data()?.payload;
+        used = snapshot();
+        const J = JSON.parse;
+        result = !server || force ? used : JSON.stringify(base ? mergeAll(J(base), J(used), J(server)) : mergeAll({}, J(server), J(used)));
+        if (new Blob([result]).size > 1000000) throw new Error('Data lebih dari 1 MB');
+        if (!server || !eq(J(result), J(server))) tx.set(ref, { payload: result, updatedAt: F.serverTimestamp(), by: auth.currentUser.email });
+      });
+      localStorage.removeItem('npc_fb_push');
+      // Ubahan yang dibuat selagi menyimpan tidak boleh hilang
+      const now = snapshot();
+      const final = JSON.stringify(mergeAll(JSON.parse(used), JSON.parse(now), JSON.parse(result)));
+      const reload = !eq(JSON.parse(final), JSON.parse(now)) && applyLocal(final);
+      const clean = eq(JSON.parse(final), JSON.parse(result));
+      done = clean ? snapshot() : null;
+      setBase(clean ? done : result);
+      seen = remote = result;
+      say('Tersimpan online');
+      if (reload) location.reload();
+    } catch (e) {
+      console.error(e);
+      say(String(e.message).includes('1 MB') ? 'Data lebih dari 1 MB, perkecil logo' : 'Belum tersimpan, dicoba lagi');
+    } finally { busy = false; }
   };
 
   const join = () => {
@@ -7683,32 +7773,34 @@ async function start() {
     ready = true;
     gate.style.display = 'none';
     chip.hidden = false;
-    say('Tersimpan online');
-    timer ||= setInterval(push, 1500);
+    say('Menyinkronkan...');
+    timer ||= setInterval(sync, 1500);
+    sync();
   };
 
   const listen = () => F.onSnapshot(ref, { includeMetadataChanges: true }, snap => {
     if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
     const payload = snap.data()?.payload;
-    if (ready) { if (payload && payload !== remote && payload !== last) apply(payload); return; }
-    const joined = localStorage.getItem('npc_fb_joined') === FIREBASE_CONFIG.projectId;
-    const upload = () => { join(); push(); };
+    remote = payload;
+    if (ready) return sync();
     const use = () => {
+      window.npcTombs.clear();
+      const reload = applyLocal(payload);
+      setBase(snapshot());
       localStorage.setItem('npc_fb_joined', FIREBASE_CONFIG.projectId);
-      if (!apply(payload)) join();
+      if (reload) location.reload(); else join();
     };
-    if (!payload) show('Belum ada data online. Jadikan data di perangkat ini sebagai data awal?', [['Unggah data ini', upload], ['Keluar', out]]);
-    else if (joined && localStorage.getItem('npc_fb_push')) upload();
-    else if (joined) use();
+    if (!payload) show('Belum ada data online. Jadikan data di perangkat ini sebagai data awal?', [['Unggah data ini', join], ['Keluar', out]]);
+    else if (localStorage.getItem('npc_fb_joined') === FIREBASE_CONFIG.projectId) join();
     else show('Data online akan menggantikan data di browser ini.', [['Pakai data online', use], ['Keluar', out]]);
   }, err => {
     console.error(err);
     clearInterval(timer);
-    show(`Gagal membuka data untuk ${auth.currentUser?.email}. Periksa Firestore Rules.`, [['Keluar', out]]);
+    show(`Gagal membuka data untuk ${auth.currentUser?.email}. Periksa Firestore Rules.`, [['Keluar', out], ['Pakai mode offline', toOffline]]);
   });
 
   const login = () => Au.signInWithPopup(auth, new Au.GoogleAuthProvider())
-    .catch(e => show(`Gagal masuk (${e.code}).`, [['Coba lagi', login]]));
+    .catch(e => show(`Gagal masuk (${e.code}).`, [['Coba lagi', login], ['Pakai mode offline', toOffline]]));
 
   Au.onAuthStateChanged(auth, user => {
     stop?.();
@@ -7716,7 +7808,7 @@ async function start() {
     stop = timer = null;
     ready = false;
     chip.hidden = true;
-    if (!user) return show('Masuk untuk membuka dashboard.', [['Masuk dengan Google', login]]);
+    if (!user) return show('Masuk untuk membuka dashboard.', [['Masuk dengan Google', login], ['Pakai mode offline', toOffline]]);
     show('Memuat data online...', [['Keluar', out]]);
     stop = listen();
   });
