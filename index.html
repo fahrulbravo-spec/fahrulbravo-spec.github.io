@@ -534,6 +534,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
           <button type="button" data-nav="master" onclick="switchView('master')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
           <button type="button" data-nav="materials" onclick="switchView('materials')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
           <button type="button" data-nav="cost" onclick="switchView('cost')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
+          <button type="button" data-nav="drawing" onclick="switchView('drawing')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
           <button type="button" data-nav="notifications" onclick="switchView('notifications')" class="nav-item w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
           <button type="button" data-nav="settings" onclick="switchView('settings')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
         </div>
@@ -1088,7 +1089,8 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       agendas: { title: 'Important Date / Agenda' },
       miniCal: { title: 'Kalender Mini Projek' },
       costMon: { title: 'Monitoring Cost ($)' },
-      deptPct: { title: 'Persentase Tugas per Departemen' }
+      deptPct: { title: 'Persentase Tugas per Departemen' },
+      drawingMon: { title: 'Monitoring Drawing' }
     };
 
     const WIDGET_SPAN_CLASSES = {
@@ -1275,7 +1277,8 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
           { id: 'agendas', span: 'half', height: 0, visible: true },
           { id: 'miniCal', span: 'half', height: 0, visible: true },
           { id: 'costMon', span: 'half', height: 0, visible: true },
-          { id: 'deptPct', span: 'half', height: 0, visible: true }
+          { id: 'deptPct', span: 'half', height: 0, visible: true },
+          { id: 'drawingMon', span: 'full', height: 0, visible: true }
         ],
         dashboardLayoutEdit: false,
         browserNotifEnabled: true,
@@ -1577,6 +1580,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         cloudAutoSync: inc.cloudAutoSync !== false,
         gdriveClientId: inc.gdriveClientId ?? init.gdriveClientId,
         gdriveFolderUrl: inc.gdriveFolderUrl || '',
+        drawingProgress: inc.drawingProgress || {},
         gdriveAutoSync: inc.gdriveAutoSync !== false,
         fontScale: clampFontScale(inc.fontScale ?? init.fontScale),
         miniCalHeight: clampCalendarHeight(inc.miniCalHeight ?? init.miniCalHeight, 90, 720, 140),
@@ -1653,12 +1657,6 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         window.DEPARTMENTS = DEPARTMENTS;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         localStorage.setItem(INIT_FLAG, '1');
-        if (state.cloudAutoSync && window.ProyekKuCloud && typeof window.ProyekKuCloud.save === 'function') {
-          window.ProyekKuCloud.save(false);
-        }
-        if (state.gdriveAutoSync && window.ProyekKuDrive && typeof window.ProyekKuDrive.scheduleAutoUpload === 'function') {
-          window.ProyekKuDrive.scheduleAutoUpload();
-        }
       } catch (e) {
         console.error('Gagal menyimpan state:', e);
       }
@@ -1977,6 +1975,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         { id: 'master', label: 'Master Schedule', icon: 'calendar-range' },
         { id: 'materials', label: 'Monitoring Material', icon: 'package-check' },
         { id: 'cost', label: 'Target & Standard Cost ($)', icon: 'dollar-sign' },
+        { id: 'drawing', label: 'Monitoring Drawing', icon: 'drafting-compass' },
         { id: 'notifications', label: 'Notifikasi', icon: 'bell' },
         { id: 'settings', label: 'Pengaturan', icon: 'settings' }
       ];
@@ -2251,6 +2250,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       else if (v === 'master') renderMasterView(c);
       else if (v === 'materials') renderMaterialMonitoringView(c);
       else if (v === 'cost') renderCostView(c);
+      else if (v === 'drawing') window.renderDrawingView?.(c);
       else if (v === 'notifications') renderNotificationsView(c);
       else if (v === 'settings') renderSettingsView(c);
       else renderDashboardView(c);
@@ -2612,6 +2612,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
           </div>
           ${buildCostComparisonSvg([...costFiltered].sort((a, b) => a.weekDate.localeCompare(b.weekDate)).slice(-6))}
         `,
+        drawingMon: () => window.drawingWidgetHtml?.() || '',
         deptPct: () => `
           <div class="flex items-center justify-between gap-2 mb-3">
             <h3 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="bar-chart-3" class="w-4 h-4 text-pb-sky"></i>Persentase Tugas per Departemen</h3>
@@ -4993,61 +4994,14 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
             </div>
           </div>
 
-          <!-- Sinkronisasi Google Drive -->
-          <div class="bg-white dark:bg-pb-darkCard border border-pb-border dark:border-pb-darkBorder rounded-2xl p-4 space-y-3">
-            <h2 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="hard-drive" class="w-4 h-4 text-pb-blue"></i>Sinkronisasi Google Drive & Backup JSON</h2>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div>
-                <label class="block font-semibold mb-1 text-[11px]">Kode Ruang Tim / Workspace</label>
-                <input id="set-room-id" type="text" value="${escapeHtml(state.cloudRoomId)}" class="w-full px-3 py-1.5 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder font-mono text-[11px]" />
-              </div>
-              <div class="flex items-end pb-1">
-                <label class="inline-flex items-center gap-2 cursor-pointer font-semibold">
-                  <input id="set-gdrive-auto" type="checkbox" ${state.gdriveAutoSync ? 'checked' : ''} class="accent-pb-blue w-4 h-4" />
-                  <span>Auto-Sync Drive</span>
-                </label>
-              </div>
-            </div>
-            <div>
-              <label class="block font-semibold mb-1 text-[11px]">Google OAuth Client ID</label>
-              <input id="set-gdrive-client" type="text" value="${escapeHtml(state.gdriveClientId)}" placeholder="...apps.googleusercontent.com" class="w-full px-3 py-1.5 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder font-mono text-[11px]" />
-            </div>
-            <div>
-              <label class="block font-semibold mb-1 text-[11px]">Link Folder Google Drive (Opsional)</label>
-              <input id="set-gdrive-folder" type="text" value="${escapeHtml(state.gdriveFolderUrl)}" placeholder="https://drive.google.com/drive/folders/..." class="w-full px-3 py-1.5 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder font-mono text-[11px]" />
-            </div>
-            <div id="gdrive-sync-status" class="text-[11px] text-slate-500">Status Drive: ${escapeHtml(driveStatus.text)} (${escapeHtml(driveStatus.updatedAt)})</div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button type="button" onclick="saveDriveSettings()" class="px-3 py-1.5 rounded-xl bg-pb-navy text-white font-bold">Simpan Config</button>
-              <button type="button" onclick="saveDriveSettings(); window.ProyekKuDrive?.connectAndAutoLoad();" class="px-3 py-1.5 rounded-xl bg-pb-sky hover:bg-pb-blue text-white font-bold">Hubungkan & Auto-Load</button>
-              <button type="button" onclick="window.ProyekKuDrive?.upload(true)" class="px-3 py-1.5 rounded-xl bg-pb-blue hover:bg-pb-navy text-white font-bold">Simpan ke Drive</button>
-              <button type="button" onclick="window.ProyekKuDrive?.download(true)" class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">Muat dari Drive</button>
-              <button type="button" onclick="exportConfigJson()" class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">Unduh JSON Backup</button>
-              <label class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
-                Impor JSON
-                <input type="file" accept="application/json,.json" onchange="importConfigJson(event)" class="hidden" />
-              </label>
-            </div>
-          </div>
-
-          <!-- Sinkronisasi Cloud Firestore (Opsional) -->
+          <!-- Link Folder Google Drive -->
           <div class="lg:col-span-2 bg-white dark:bg-pb-darkCard border border-pb-border dark:border-pb-darkBorder rounded-2xl p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h2 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="cloud" class="w-4 h-4 text-pb-navy dark:text-sky-400"></i>Sinkronisasi Cloud Firestore (Opsional)</h2>
-              <label class="inline-flex items-center gap-2 cursor-pointer font-semibold text-[11px]">
-                <input id="set-cloud-auto" type="checkbox" ${state.cloudAutoSync ? 'checked' : ''} class="accent-pb-blue w-4 h-4" />
-                <span>Auto-Sync Cloud</span>
-              </label>
-            </div>
-            <textarea id="set-cloud-config" rows="3" placeholder='Tempel JSON Firebase Config di sini (opsional): {"apiKey":"...","projectId":"..."}' class="w-full px-3 py-2 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder font-mono text-[11px]">${escapeHtml(state.cloudConfigJson || '')}</textarea>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span id="cloud-sync-status" class="text-[11px] text-slate-500">${escapeHtml(cloudStatus.text)} (${escapeHtml(cloudStatus.updatedAt)})</span>
-              <div class="flex flex-wrap items-center gap-2">
-                <button type="button" onclick="saveCloudSettings()" class="px-3 py-1.5 rounded-xl bg-pb-navy text-white font-bold">Simpan Config Cloud</button>
-                <button type="button" onclick="saveCloudSettings(); window.ProyekKuCloud?.connect(true);" class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold">Hubungkan</button>
-                <button type="button" onclick="window.ProyekKuCloud?.save(true)" class="px-3 py-1.5 rounded-xl bg-pb-blue text-white font-bold">Simpan Online</button>
-                <button type="button" onclick="window.ProyekKuCloud?.load(true)" class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold">Muat Online</button>
-              </div>
+            <h2 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="hard-drive" class="w-4 h-4 text-pb-blue"></i>Link Folder Google Drive</h2>
+            <input id="set-gdrive-client" type="text" aria-label="Google OAuth Client ID" value="${escapeHtml(state.gdriveClientId)}" placeholder="Google OAuth Client ID (...apps.googleusercontent.com)" class="w-full px-3 py-1.5 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder" />
+            <input id="set-gdrive-folder" type="url" aria-label="Link folder Google Drive" value="${escapeHtml(state.gdriveFolderUrl)}" placeholder="https://drive.google.com/drive/folders/..." class="w-full px-3 py-1.5 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder" />
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="saveDriveLink()" class="px-3 py-1.5 rounded-xl bg-pb-navy text-white font-bold">Simpan Link</button>
+              <button type="button" onclick="openDriveFolder()" class="px-3 py-1.5 rounded-xl border border-pb-border dark:border-pb-darkBorder font-semibold">Buka Folder</button>
             </div>
           </div>
 
@@ -5296,6 +5250,21 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       saveState();
       renderActiveView();
       showToast('Kategori agenda dikembalikan ke default.');
+    }
+
+    const isDriveFolderUrl = u => /^https:\/\/drive\.google\.com\/(drive\/)?(u\/\d+\/)?folders\/[\w-]+/.test(u);
+    function saveDriveLink() {
+      const url = document.getElementById('set-gdrive-folder').value.trim();
+      if (url && !isDriveFolderUrl(url)) { showToast('Link tidak valid. Gunakan link folder Google Drive.'); return; }
+      state.gdriveFolderUrl = url;
+      state.gdriveClientId = document.getElementById('set-gdrive-client').value.trim();
+      saveState();
+      showToast(url ? 'Link folder Drive tersimpan.' : 'Link folder Drive dikosongkan.');
+    }
+    function openDriveFolder() {
+      const url = state.gdriveFolderUrl || '';
+      if (!isDriveFolderUrl(url)) { showToast('Simpan link folder Drive terlebih dahulu.'); return; }
+      window.open(url, '_blank', 'noopener');
     }
 
     function saveDriveSettings() {
@@ -7815,6 +7784,222 @@ async function start() {
 }
 
 if (FIREBASE_CONFIG.apiKey) start().catch(e => console.error('Sinkronisasi Firebase:', e));
+</script>
+<script>
+(() => {
+  const SEC = { master: 'Master Schedule', materials: 'Monitoring Material', cost: 'Target & Standard Cost' };
+  const API = 'https://www.googleapis.com/drive/v3/files';
+  const FOLDER = 'application/vnd.google-apps.folder';
+  const view = document.getElementById('view-container');
+  const box = document.createElement('div');
+  box.className = 'no-print mt-4 rounded-2xl border border-pb-border dark:border-pb-darkBorder bg-white dark:bg-pb-darkCard p-4 text-xs space-y-3';
+  view.after(box);
+  let token = '', expires = 0, client, pid = '', key = '';
+  const cache = {};
+  const btn = 'px-3 py-1.5 rounded-xl font-bold ';
+  const esc = v => escapeHtml(String(v));
+  const q = v => String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+  const gis = document.createElement('script');
+  gis.src = 'https://accounts.google.com/gsi/client';
+  document.head.appendChild(gis);
+
+  function connect() {
+    const id = (window.state.gdriveClientId || '').trim();
+    if (location.protocol === 'file:') return showToast('Buka aplikasi dari alamat https atau localhost.');
+    if (!id) return showToast('Isi Client ID di Pengaturan.');
+    if (!window.google?.accounts) return showToast('Layanan Google belum termuat, coba lagi.');
+    client = google.accounts.oauth2.initTokenClient({
+      client_id: id, scope: 'https://www.googleapis.com/auth/drive',
+      callback: r => {
+        if (!r.access_token) return showToast('Login Google dibatalkan.');
+        token = r.access_token; expires = Date.now() + (r.expires_in - 60) * 1000; draw(); if (window.state.activeView === 'drawing') renderActiveView();
+      }
+    });
+    client.requestAccessToken();
+  }
+
+  async function api(url, opt = {}) {
+    if (Date.now() > expires) { token = ''; draw(); throw new Error('Sesi habis, hubungkan lagi.'); }
+    const res = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + token, ...opt.headers } });
+    if (!res.ok) throw new Error('Google Drive menolak permintaan (HTTP ' + res.status + ').');
+    return res;
+  }
+  const json = async (url, opt) => (await api(url, opt)).json();
+  const list = async clause => (await json(`${API}?q=${encodeURIComponent(clause + ' and trashed=false')}&fields=files(id,name)&orderBy=name&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true`)).files;
+
+  // Cari folder; buat jika belum ada. Promise disimpan agar tidak dobel.
+  function folder(name, parent, tag) {
+    const k = parent + '/' + tag;
+    return cache[k] ||= (async () => {
+      const found = await list(`'${q(parent)}' in parents and mimeType='${FOLDER}' and appProperties has { key='pk' and value='${q(tag)}' }`);
+      if (found.length) return found[0].id;
+      return (await json(API + '?supportsAllDrives=true', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, mimeType: FOLDER, parents: [parent], appProperties: { pk: tag } }) })).id;
+    })().catch(e => { delete cache[k]; throw e; });
+  }
+  async function target(project, levels) {
+    const link = window.state.gdriveFolderUrl || '';
+    let dir = link.match(/folders\/([\w-]+)/)?.[1] || await folder('ProyekKu Lampiran', 'root', 'proyekku-root');
+    dir = await folder(project.name, dir, project.id);
+    for (const [name, tag] of levels) dir = await folder(name, dir, tag);
+    return dir;
+  }
+
+  async function upload(files, dir) {
+    for (const f of files) {
+      showToast('Mengupload ' + f.name + '...');
+      const start = await api('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: f.name, parents: [dir] }) });
+      await api(start.headers.get('Location'), { method: 'PUT', body: f });
+    }
+    showToast('Upload selesai.');
+  }
+
+  function preview(id, name) {
+    const m = document.createElement('div');
+    m.className = 'no-print fixed inset-0 z-[100] bg-black/70 p-3 sm:p-8 flex flex-col gap-2';
+    m.innerHTML = `<div class="flex gap-2 items-center text-white text-xs"><b class="flex-1 truncate">${esc(name)}</b><a class="underline" target="_blank" rel="noopener" href="https://drive.google.com/file/d/${id}/view">Buka di Drive</a><button class="${btn}bg-white text-slate-900">Tutup</button></div><iframe class="flex-1 w-full rounded-xl bg-white" src="https://drive.google.com/file/d/${id}/preview"></iframe>`;
+    m.querySelector('button').onclick = () => m.remove();
+    document.body.appendChild(m);
+  }
+
+  // Panel upload, lihat, dan hapus untuk satu folder.
+  async function attach(el, project, levels, accept = '', redraw) {
+    if (!token) {
+      el.innerHTML = `<button type="button" class="${btn}bg-pb-blue text-white">Hubungkan Google Drive</button>`;
+      el.querySelector('button').onclick = connect;
+      return;
+    }
+    el.innerHTML = `<label class="${btn}inline-block bg-pb-navy text-white cursor-pointer">Upload Lampiran<input type="file" multiple accept="${accept}" class="hidden" disabled></label><ul class="divide-y divide-slate-200 dark:divide-slate-700"><li class="py-2">Memuat...</li></ul>`;
+    const ul = el.querySelector('ul'), input = el.querySelector('input');
+    try {
+      const dir = await target(project, levels);
+      const files = await list(`'${dir}' in parents`);
+      if (!el.isConnected || !ul.isConnected) return;
+      input.disabled = false;
+      input.onchange = async () => {
+        input.disabled = true;
+        try { await upload([...input.files], dir); } catch (e) { showToast(e.message); }
+        redraw();
+      };
+      ul.innerHTML = files.length ? '' : '<li class="py-2 text-slate-500">Belum ada lampiran.</li>';
+      files.forEach(f => {
+        const li = document.createElement('li');
+        li.className = 'flex items-center gap-2 py-2';
+        li.innerHTML = `<span class="flex-1 truncate">${esc(f.name)}</span><button class="${btn}bg-pb-sky text-white">Lihat</button><button class="${btn}text-red-600">Hapus</button>`;
+        const [see, del] = li.querySelectorAll('button');
+        see.onclick = () => preview(f.id, f.name);
+        del.onclick = () => openConfirmModal('Hapus lampiran?', `"${f.name}" akan dipindahkan ke Sampah Google Drive.`, 'Hapus', async () => {
+          try {
+            await api(`${API}/${f.id}?supportsAllDrives=true`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
+            showToast('Lampiran dihapus.');
+          } catch (e) { showToast(e.message); }
+          redraw();
+        });
+        ul.appendChild(li);
+      });
+    } catch (e) {
+      if (ul.isConnected) ul.innerHTML = `<li class="py-2 text-red-600">${esc(e.message)}</li>`;
+    }
+  }
+
+  async function draw() {
+    const section = window.state.activeView;
+    box.hidden = !SEC[section];
+    if (box.hidden) return;
+    const projects = window.state.projects || [];
+    const chosen = window.state.selectedProjectId;
+    const project = projects.find(p => p.id === (chosen !== 'all' ? chosen : pid)) || projects[0];
+    const head = `<h2 class="text-sm font-extrabold">Lampiran ${esc(SEC[section])}</h2>`;
+    if (!project) { box.innerHTML = head + '<p>Belum ada proyek.</p>'; return; }
+    const pick = chosen === 'all'
+      ? `<select aria-label="Proyek" class="rounded-xl border border-pb-border bg-pb-canvas dark:bg-slate-900 px-2 py-1.5">${projects.map(p => `<option value="${esc(p.id)}" ${p === project ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`
+      : `<b>${esc(project.name)}</b>`;
+    box.innerHTML = head + `<div>${pick}</div><div></div>`;
+    const sel = box.querySelector('select');
+    if (sel) sel.onchange = () => { pid = sel.value; draw(); };
+    attach(box.lastElementChild, project, [[SEC[section], section]], '', draw);
+  }
+
+  window.LAMPIRAN = attach;
+  // Gambar ulang hanya bila menu atau proyek berganti.
+  function sync() {
+    const k = window.state.activeView + '|' + window.state.selectedProjectId + '|' + (window.state.projects || []).map(p => p.id).join();
+    if (k !== key) { key = k; draw(); }
+  }
+  new MutationObserver(sync).observe(view, { childList: true });
+  sync();
+})();
+(() => {
+  const STAGES = { proto: ['Drawing Prototipe', ['S0', 'S1', 'S2']], verif: ['Drawing Verifikasi', ['S0', 'S1', 'S2']], mass: ['Drawing Validasi / Masspro', ['00']] };
+  const CATS = { single: 'Drawing Single Part', assy: 'Drawing Assembling & Sub-Assembling', weld: 'Drawing Welding' };
+  let stage = 'proto', rev = 'S0', pid = '';
+  const card = 'rounded-2xl border border-pb-border dark:border-pb-darkBorder bg-white dark:bg-pb-darkCard p-4 space-y-3';
+  window.renderDrawingView = c => {
+    const projects = state.projects || [];
+    const chosen = state.selectedProjectId;
+    const project = projects.find(p => p.id === (chosen !== 'all' ? chosen : pid)) || projects[0];
+    if (!project) { c.innerHTML = `<div class="${card} text-xs">Belum ada proyek.</div>`; return; }
+    const data = state.drawingProgress ||= {};
+    const id = (s, k) => [project.id, s, k].join('|');
+    // Nilai lama yang tersimpan per revisi dipakai sebagai nilai awal.
+    const pct = (s, k) => data[id(s, k)] ?? Math.max(0, ...STAGES[s][1].map(r => data[[project.id, s, r, k].join('|')] || 0));
+    const avg = s => Math.round(Object.keys(CATS).reduce((t, k) => t + pct(s, k), 0) / 3);
+    const tab = (on, attr, label) => `<button type="button" ${attr} class="px-3 py-1.5 rounded-xl font-bold border ${on ? 'bg-pb-navy border-pb-navy text-white' : 'border-pb-border dark:border-pb-darkBorder'}">${label}</button>`;
+    const pick = chosen === 'all'
+      ? `<select aria-label="Proyek" class="rounded-xl border border-pb-border bg-pb-canvas dark:bg-slate-900 px-2 py-1.5">${projects.map(p => `<option value="${escapeHtml(p.id)}" ${p === project ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select>`
+      : `<b>${escapeHtml(project.name)}</b>`;
+    c.innerHTML = `<div class="space-y-4 text-xs">
+      <div class="${card}"><div class="flex flex-wrap justify-between gap-2"><h2 class="text-base font-extrabold">Monitoring Drawing</h2>${pick}</div>
+        <div class="flex flex-wrap gap-2">${Object.entries(STAGES).map(([k, [n]]) => tab(k === stage, `data-stage="${k}"`, `${n} (${avg(k)}%)`)).join('')}</div>
+        <div class="flex flex-wrap gap-2 items-center">${STAGES[stage][1].map(r => tab(r === rev, `data-rev="${r}"`, r)).join('')}</div></div>
+      <div class="grid gap-4 lg:grid-cols-3">${Object.entries(CATS).map(([k, n]) => `<div class="${card}" data-cat="${k}">
+        <h3 class="font-extrabold">${escapeHtml(n)}</h3>
+        <label class="flex items-center gap-2">Persentase <input type="number" min="0" max="100" value="${pct(stage, k)}" class="w-20 rounded-lg border border-pb-border bg-pb-canvas dark:bg-slate-900 px-2 py-1">%</label>
+        <progress max="100" value="${pct(stage, k)}" class="w-full h-2"></progress><div data-files></div></div>`).join('')}</div></div>`;
+    const redraw = () => { if (state.activeView === 'drawing') renderActiveView(); };
+    const sel = c.querySelector('select');
+    if (sel) sel.onchange = () => { pid = sel.value; redraw(); };
+    c.querySelectorAll('[data-stage]').forEach(b => b.onclick = () => { stage = b.dataset.stage; rev = STAGES[stage][1][0]; redraw(); });
+    c.querySelectorAll('[data-rev]').forEach(b => b.onclick = () => { rev = b.dataset.rev; redraw(); });
+    c.querySelectorAll('[data-cat]').forEach(box => {
+      const k = box.dataset.cat;
+      box.querySelector('input[type=number]').onchange = e => {
+        data[id(stage, k)] = Math.min(100, Math.max(0, Math.round(Number(e.target.value) || 0)));
+        saveState(); redraw();
+      };
+      window.LAMPIRAN(box.querySelector('[data-files]'), project,
+        [['Drawing', 'drawing'], [`${STAGES[stage][0].replace(' / ', ' - ')} ${rev}`, stage + rev], [CATS[k], k]],
+        '.pdf,.dwg,.dxf,.png,.jpg,.jpeg,.tif,.tiff', redraw);
+    });
+  };
+  // Widget Monitoring Drawing di Dashboard
+  window.drawingWidgetHtml = () => {
+    const all = state.projects || [];
+    const list = state.selectedProjectId === 'all' ? all : all.filter(p => p.id === state.selectedProjectId);
+    const data = state.drawingProgress || {};
+    const avg = (p, s) => Math.round(Object.keys(CATS).reduce((t, k) => t + (data[[p.id, s, k].join('|')] ?? Math.max(0, ...STAGES[s][1].map(r => data[[p.id, s, r, k].join('|')] || 0))), 0) / 3);
+    const total = s => list.length ? Math.round(list.reduce((t, p) => t + avg(p, s), 0) / list.length) : 0;
+    const bar = (label, v) => `<div><div class="flex justify-between text-[11px] mb-1"><span class="text-slate-500">${label}</span><span class="font-mono font-bold text-pb-navy dark:text-sky-300">${v}%</span></div>
+      <div class="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"><div class="h-full rounded-full bg-gradient-to-r from-pb-navy to-pb-sky" style="width:${v}%"></div></div></div>`;
+    return `
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <h3 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="drafting-compass" class="w-4 h-4 text-pb-blue"></i>Monitoring Drawing</h3>
+        <button type="button" onclick="switchView('drawing')" class="text-[11px] font-bold text-pb-blue hover:underline">Detail Drawing</button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 tabular-nums mb-3">${Object.entries(STAGES).map(([s, [n]]) => `
+        <div class="p-3 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder">
+          <div class="text-[10px] text-slate-500 font-semibold">${n}</div>
+          <div class="text-sm font-extrabold font-mono text-pb-navy dark:text-sky-300 mt-0.5">${total(s)}%</div>
+        </div>`).join('')}</div>
+      <div class="space-y-3 max-h-56 overflow-y-auto pr-1">${list.length ? list.map(p => `
+        <div><div class="text-[11px] font-semibold mb-1">${escapeHtml(p.name)}</div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">${['Prototipe', 'Verifikasi', 'Masspro'].map((label, i) => bar(label, avg(p, Object.keys(STAGES)[i]))).join('')}</div></div>`).join('') : '<div class="py-8 text-center text-slate-400">Belum ada proyek.</div>'}</div>`;
+  };
+  if (state.activeView === 'dashboard') renderActiveView();
+  if (state.activeView === 'drawing') renderActiveView();
+})();
 </script>
 </body>
 </html>
