@@ -1662,6 +1662,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
     }
 
     function saveState() {
+      if (window.NPC_GUEST) return;
       try {
         trackDeletes();
         state.departments = [...DEPARTMENTS];
@@ -1686,7 +1687,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       knownIds = idsOf(state);
       DEPARTMENTS = [...state.departments];
       window.DEPARTMENTS = DEPARTMENTS;
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+      try { if (!window.NPC_GUEST) localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
       applyTheme();
       applyFontScale();
       applyBrandLogo();
@@ -2253,6 +2254,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       const c = document.getElementById('view-container');
       if (!c) return;
       const v = state.activeView;
+      if (window.NPC_GUEST && (v === 'cost' || v === 'settings')) return switchView('dashboard');
       if (v === 'board') renderBoardView(c);
       else if (v === 'calendar') renderCalendarView(c);
       else if (v === 'gantt') renderGanttView(c);
@@ -7693,10 +7695,51 @@ async function start() {
   };
   const toOffline = () => { setMode('offline'); location.reload(); };
 
+  // ===== Mode Tamu: membaca salinan publik tanpa login, tidak bisa mengubah data =====
+  const PUBLIC = ['proyekku_public', 'view'];
+  const PRIVATE = ['costEntries', 'notifications', 'gdriveClientId', 'gdriveFolderUrl', 'cloudConfigJson', 'deletedIds'];
+  const EDIT = /tambah|edit|ubah|hapus|simpan|upload|unggah|impor|reset|baru|hubungkan|delete|remove|save|create|\badd/i;
+  const lock = () => {
+    document.querySelectorAll('button, label').forEach(el => {
+      if (el.closest('.fb-ui, [data-nav]')) return;
+      const t = [el.textContent, el.title, el.getAttribute('aria-label'), el.getAttribute('onclick'), el.dataset.act].join(' ');
+      if ((EDIT.test(t) || el.querySelector('input[type=file]')) && !/cetak|print|export/i.test(t)) el.style.setProperty('display', 'none', 'important');
+    });
+    document.querySelectorAll('input:not([type=search]), textarea, table select, [role=dialog] select').forEach(el => { if (!el.disabled && !/cari/i.test(el.placeholder)) el.disabled = true; });
+    document.querySelectorAll('[draggable="true"], [contenteditable="true"]').forEach(el => { el.setAttribute('draggable', 'false'); el.setAttribute('contenteditable', 'false'); });
+  };
+  const goGuest = async () => {
+    window.NPC_GUEST = true;
+    setMode('guest');
+    const leave = () => { setMode(''); location.reload(); };
+    show('Memuat data tampilan...', [['Keluar', leave]]);
+    try {
+      const [A, F] = await Promise.all(['app', 'firestore'].map(n => import(`https://www.gstatic.com/firebasejs/11.6.1/firebase-${n}.js`)));
+      const db = F.getFirestore(A.initializeApp(FIREBASE_CONFIG, 'npc-guest'));
+      F.onSnapshot(F.doc(db, ...PUBLIC), snap => {
+        const payload = snap.data()?.payload;
+        if (!payload) return show('Data tampilan belum tersedia. Minta admin membuka Mode Online sekali.', [['Keluar', leave]]);
+        window.syncStateFromExternal({ ...JSON.parse(payload).s, costEntries: [], notifications: [] });
+        if (gate.style.display !== 'none') {
+          document.head.append(Object.assign(document.createElement('style'), { textContent: '[data-nav="cost"],[data-nav="settings"]{display:none!important}' }));
+          new MutationObserver(lock).observe(document.body, { childList: true, subtree: true });
+          ['dragstart', 'drop'].forEach(n => addEventListener(n, e => { e.preventDefault(); e.stopPropagation(); }, true));
+          window.switchView('dashboard');
+          lock();
+          gate.style.display = 'none';
+          chip.hidden = false;
+          chip.textContent = 'Mode tamu (hanya lihat) | Keluar';
+          chip.onclick = leave;
+        }
+      }, e => { console.error(e); show('Data tidak bisa dibuka. Periksa koneksi atau Firestore Rules.', [['Keluar', leave]]); });
+    } catch (e) { console.error(e); show('Tidak bisa terhubung. Periksa koneksi internet.', [['Keluar', leave]]); }
+  };
+
   let mode = null;
   try { mode = sessionStorage.getItem('npc_mode'); } catch {}
+  if (mode === 'guest') return goGuest();
   if (mode === 'offline') return goOffline();
-  if (mode !== 'online') await new Promise(done => show('Pilih cara masuk ke dashboard.', [['Mode Online (masuk dengan Google)', done], ['Mode Offline (tanpa login)', goOffline]]));
+  if (mode !== 'online') await new Promise(done => show('Pilih cara masuk ke dashboard.', [['Mode Online (masuk dengan Google)', done], ['Mode Offline (tanpa login)', goOffline], ['Tamu (View Only)', goGuest]]));
   if (gate.style.display === 'none') return;
   setMode('online');
   show('Memuat...', [['Pakai mode offline', toOffline]]);
@@ -7781,12 +7824,23 @@ async function start() {
       done = clean ? snapshot() : null;
       setBase(clean ? done : result);
       seen = remote = result;
+      await publish(result);
       say('Tersimpan online');
       if (reload) location.reload();
     } catch (e) {
       console.error(e);
       say(String(e.message).includes('1 MB') ? 'Data lebih dari 1 MB, perkecil logo' : 'Belum tersimpan, dicoba lagi');
     } finally { busy = false; }
+  };
+
+  let published = '';
+  const publish = async json => {
+    const s = Object.fromEntries(Object.entries(JSON.parse(json).s).filter(([k]) => !PRIVATE.includes(k)));
+    if (s.dashboardLayout) s.dashboardLayout = s.dashboardLayout.map(w => w.id === 'costMon' ? { ...w, visible: false } : w);
+    const payload = JSON.stringify({ s });
+    if (payload === published) return;
+    try { await F.setDoc(F.doc(db, ...PUBLIC), { payload, updatedAt: F.serverTimestamp() }); published = payload; }
+    catch (e) { console.warn('Salinan tamu belum tersimpan:', e); }
   };
 
   const join = () => {
