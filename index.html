@@ -793,6 +793,19 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
             <input id="agenda-date" type="date" required class="w-full px-3 py-2 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder" />
           </div>
         </div>
+        <div id="agenda-repeat-box" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold mb-1" for="agenda-repeat">Pengulangan</label>
+            <select id="agenda-repeat" class="w-full px-3 py-2 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder" onchange="document.getElementById('agenda-until-wrap').classList.toggle('hidden', !this.value)">
+              <option value="">Tidak berulang</option><option value="d1">Setiap hari</option><option value="d7">Setiap minggu</option><option value="d14">Setiap 2 minggu</option><option value="m1">Setiap bulan</option><option value="m12">Setiap tahun</option>
+            </select>
+          </div>
+          <div id="agenda-until-wrap" class="hidden">
+            <label class="block font-semibold mb-1" for="agenda-until">Sampai tanggal</label>
+            <input id="agenda-until" type="date" class="w-full px-3 py-2 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder" />
+          </div>
+        </div>
+        <button id="btn-delete-series" type="button" onclick="deleteAgendaSeries()" class="hidden text-red-600 font-bold underline">Hapus seluruh seri pengulangan</button>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block font-semibold mb-1">Proyek (Opsional)</label>
@@ -5777,6 +5790,13 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         document.getElementById('agenda-notes').value = '';
         del.classList.add('hidden');
       }
+      // Pengulangan hanya untuk agenda baru atau yang belum menjadi bagian seri
+      const inSeries = !!(state.importantDates || []).find(x => x.id === agendaId)?.seriesId;
+      document.getElementById('agenda-repeat').value = '';
+      document.getElementById('agenda-until').value = '';
+      document.getElementById('agenda-until-wrap').classList.add('hidden');
+      document.getElementById('agenda-repeat-box').classList.toggle('hidden', inSeries);
+      document.getElementById('btn-delete-series').classList.toggle('hidden', !inSeries);
       document.getElementById('agenda-modal').classList.remove('hidden');
       window.momAgendaHook?.(agendaId);
       safeCreateIcons();
@@ -5784,6 +5804,30 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
 
     function closeAgendaModal() {
       document.getElementById('agenda-modal').classList.add('hidden');
+    }
+
+    // Tanggal-tanggal setelah tanggal awal; tanpa batas akhir = 12 kali
+    function repeatDates(start, rule, until) {
+      const [y, m, d] = start.split('-').map(Number), step = Number(rule.slice(1)), out = [];
+      for (let i = 1; i <= (until ? 100 : 11); i++) {
+        const x = rule[0] === 'd' ? new Date(Date.UTC(y, m - 1, d + i * step))
+          : new Date(Date.UTC(y, m - 1 + i * step, Math.min(d, new Date(Date.UTC(y, m + i * step, 0)).getUTCDate())));
+        const iso = x.toISOString().slice(0, 10);
+        if (until && iso > until) break;
+        out.push(iso);
+      }
+      return out;
+    }
+
+    function deleteAgendaSeries() {
+      const a = (state.importantDates || []).find(x => x.id === document.getElementById('agenda-id').value);
+      if (!a?.seriesId) return;
+      undoSnapshot = JSON.parse(JSON.stringify(state));
+      state.importantDates = state.importantDates.filter(x => x.seriesId !== a.seriesId);
+      saveState();
+      closeAgendaModal();
+      renderActiveView();
+      showToast('Seluruh seri agenda dihapus.', restoreUndoSnapshot);
     }
 
     function saveAgendaForm(ev) {
@@ -5806,6 +5850,15 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         if (idx >= 0) state.importantDates[idx] = { ...state.importantDates[idx], ...payload };
       } else {
         state.importantDates.push(payload);
+      }
+      const rule = document.getElementById('agenda-repeat').value;
+      const first = state.importantDates.find(x => x.id === payload.id);
+      if (rule && first && !first.seriesId) {
+        const dates = repeatDates(payload.date, rule, document.getElementById('agenda-until').value);
+        if (dates.length) {
+          first.seriesId = 'sr_' + Date.now();
+          dates.forEach((date, i) => state.importantDates.push({ ...payload, id: `${payload.id}_r${i + 1}`, date, seriesId: first.seriesId }));
+        }
       }
       saveState();
       closeAgendaModal();
