@@ -1199,6 +1199,12 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       }
     }
 
+    // Libur nasional SKB 3 Menteri 2026-2027, dipakai Kalender, Gantt, dan Master Schedule
+    const NAT = { 2026: '01-01 Tahun Baru;01-16 Isra Mikraj;02-17 Imlek;03-19 Nyepi;03-21 Idulfitri;03-22 Idulfitri;04-03 Wafat Yesus Kristus;04-05 Paskah;05-01 Hari Buruh;05-14 Kenaikan Yesus Kristus;05-27 Iduladha;05-31 Waisak;06-01 Hari Lahir Pancasila;06-16 Tahun Baru Islam;08-17 Kemerdekaan RI;08-25 Maulid Nabi;12-25 Natal',
+        2027: '01-01 Tahun Baru;01-05 Isra Mikraj;02-06 Imlek;03-08 Nyepi;03-10 Idulfitri;03-11 Idulfitri;03-26 Wafat Yesus Kristus;03-28 Paskah;05-01 Hari Buruh;05-06 Kenaikan Yesus Kristus;05-17 Iduladha;05-20 Waisak;06-01 Hari Lahir Pancasila;06-06 Tahun Baru Islam;08-15 Maulid Nabi;08-17 Kemerdekaan RI;12-25 Natal;12-26 Isra Mikraj' };
+    const CUTI = '2026-02-16 2026-03-18 2026-03-20 2026-03-23 2026-03-24 2026-05-15 2026-05-28 2026-12-24 2027-02-05 2027-03-09 2027-03-12 2027-03-15 2027-03-25 2027-05-18 2027-05-19 2027-12-24'.split(' ');
+    const NAT_HOLIDAYS = new Map(Object.entries(NAT).flatMap(([y, l]) => l.split(';').map(v => [`${y}-${v.slice(0, 5)}`, v.slice(6)])));
+
     /**
      * Mengembalikan nama hari libur (libur nasional / mingguan) atau string kosong bila hari kerja.
      */
@@ -1208,6 +1214,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       const holidays = Array.isArray(state.companyCalendar?.holidays) ? state.companyCalendar.holidays : [];
       const found = holidays.find(h => h && h.date === dStr);
       if (found) return found.name || 'Hari Libur';
+      if (NAT_HOLIDAYS.has(dStr)) return NAT_HOLIDAYS.get(dStr);
       const [y, m, d] = dStr.split('-').map(Number);
       const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
       const weeklyOff = Array.isArray(state.companyCalendar?.weeklyOffDays) ? state.companyCalendar.weeklyOffDays : [0];
@@ -1498,9 +1505,11 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         holidays: Array.isArray(compCalRaw.holidays)
           ? compCalRaw.holidays.filter(h => h && /^\d{4}-\d{2}-\d{2}/.test(String(h.date || ''))).map(h => ({
               date: String(h.date).slice(0, 10),
-              name: String(h.name || 'Hari Libur').trim() || 'Hari Libur'
+              name: String(h.name || 'Hari Libur').trim() || 'Hari Libur',
+              ...(h.auto && { auto: true })
             }))
-          : [...init.companyCalendar.holidays]
+          : [...init.companyCalendar.holidays],
+        cuti: Array.isArray(compCalRaw.cuti) ? compCalRaw.cuti.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)) : []
       };
 
       const rawAgendaCats = Array.isArray(inc.agendaCategories) && inc.agendaCategories.length
@@ -2059,12 +2068,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
     function msDone() { saveState(); document.getElementById('ms-dlg')?.remove(); renderActiveView(); }
     function renderMasterView(c) {
       const today = msToday(), cal = state.companyCalendar || {}, off = cal.weeklyOffDays || [0];
-      // Libur nasional SKB 3 Menteri 2026-2027
-      const NAT = { 2026: '01-01 Tahun Baru;01-16 Isra Mikraj;02-17 Imlek;03-19 Nyepi;03-21 Idulfitri;03-22 Idulfitri;04-03 Wafat Yesus Kristus;04-05 Paskah;05-01 Hari Buruh;05-14 Kenaikan Yesus Kristus;05-27 Iduladha;05-31 Waisak;06-01 Hari Lahir Pancasila;06-16 Tahun Baru Islam;08-17 Kemerdekaan RI;08-25 Maulid Nabi;12-25 Natal',
-        2027: '01-01 Tahun Baru;01-05 Isra Mikraj;02-06 Imlek;03-08 Nyepi;03-10 Idulfitri;03-11 Idulfitri;03-26 Wafat Yesus Kristus;03-28 Paskah;05-01 Hari Buruh;05-06 Kenaikan Yesus Kristus;05-17 Iduladha;05-20 Waisak;06-01 Hari Lahir Pancasila;06-06 Tahun Baru Islam;08-15 Maulid Nabi;08-17 Kemerdekaan RI;12-25 Natal;12-26 Isra Mikraj' };
-      const CUTI = '2026-02-16 2026-03-18 2026-03-20 2026-03-23 2026-03-24 2026-05-15 2026-05-28 2026-12-24 2027-02-05 2027-03-09 2027-03-12 2027-03-15 2027-03-25 2027-05-18 2027-05-19 2027-12-24'.split(' ');
-      const holMap = new Map((cal.holidays || []).map(h => [h.date, h.name]));
-      Object.entries(NAT).forEach(([y, l]) => l.split(';').forEach(v => holMap.set(`${y}-${v.slice(0, 5)}`, v.slice(6))));
+      const holMap = new Map([...NAT_HOLIDAYS, ...(cal.holidays || []).map(h => [h.date, h.name])]);
       const hols = [...holMap].map(([date, name]) => ({ date, name }));
       const holSet = new Set(hols.map(h => h.date));
       const work = (a, b) => { let k = 0; for (let n = a; n <= b; n++) if (!off.includes(msDate(n).getUTCDay()) && !holSet.has(msDate(n).toISOString().slice(0, 10))) k++; return k; };
@@ -2138,7 +2142,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       const band = (l, w, cls, tip) => `<i class="ms-hol ${cls}" style="left:${l}px;width:${w}px" title="${escapeHtml(tip)}"></i>`;
       for (let i = 0; i < months; i++) {
         if (msMode === 'day') for (let n = first(i); n < first(i + 1); n++) {
-          const date = msDate(n).toISOString().slice(0, 10), name = holMap.get(date), isCuti = CUTI.includes(date), sunday = off.includes(msDate(n).getUTCDay());
+          const date = msDate(n).toISOString().slice(0, 10), name = holMap.get(date), isCuti = (CUTI.includes(date) || (cal.cuti || []).includes(date)), sunday = off.includes(msDate(n).getUTCDay());
           const cls = name ? 'h-red' : isCuti ? 'h-cuti' : sunday ? 'h-sun' : '';
           sub += cell(26, `${day(n)}<br>${'MSSRKJS'[msDate(n).getUTCDay()]}`, cls, name || (isCuti ? 'Cuti bersama' : ''));
           if (cls) bands += band(x(n), 26, cls, name || (isCuti ? 'Cuti bersama' : 'Libur mingguan'));
@@ -4939,6 +4943,11 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
           <!-- Kalender Perusahaan & Hari Libur -->
           <div class="bg-white dark:bg-pb-darkCard border border-pb-border dark:border-pb-darkBorder rounded-2xl p-4 space-y-3">
             <h2 class="text-sm font-extrabold flex items-center gap-2"><i data-lucide="calendar-off" class="w-4 h-4 text-red-500"></i>Kalender Perusahaan & Hari Libur</h2>
+            <p class="text-[11px] text-slate-500">Libur nasional SKB 2026–2027 sudah bawaan. Untuk tahun lain, pilih tahunnya lalu muat ulang.</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="hol-year" aria-label="Tahun libur" class="px-3 py-2 rounded-xl border border-pb-border dark:border-pb-darkBorder bg-white dark:bg-slate-900">${[0, 1, 2, 3, 4].map(i => `<option>${new Date().getFullYear() + i}</option>`).join('')}</select>
+              <button type="button" onclick="reloadHolidays(this)" class="px-3.5 py-2 rounded-xl bg-pb-navy hover:bg-pb-blue text-white font-bold">⟳ Muat ulang libur</button>
+            </div>
             <div class="flex flex-wrap gap-1.5">
               ${DAY_NAMES_ID.map((n, idx) => `<button type="button" onclick="toggleWeeklyOffDay(${idx})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${weeklyOff.includes(idx) ? 'bg-red-600 text-white border-red-600' : 'border-pb-border dark:border-pb-darkBorder'}">${n.slice(0, 3)}</button>`).join('')}
             </div>
@@ -5189,6 +5198,42 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       saveState();
       renderActiveView();
       showToast('Hari libur dihapus.');
+    }
+
+    // Mengambil libur per tahun dari dataset komunitas (bukan server resmi pemerintah)
+    async function reloadHolidays(btn) {
+      const year = document.getElementById('hol-year').value;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`https://raw.githubusercontent.com/tulusadiprakoso/api-libur-indonesia/main/data/${year}.json`, { cache: 'no-store' });
+        if (res.status === 404) return showToast(`Data libur ${year} belum tersedia. SKB biasanya terbit sekitar September tahun sebelumnya.`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const list = (data.holidays || []).map(h => ({
+          date: String(h.date || h.tanggal || '').slice(0, 10),
+          name: String(h.name || h.keterangan || h.description || '').trim() || 'Hari Libur',
+          cuti: Boolean(h.is_cuti)
+        })).filter(h => /^\d{4}-\d{2}-\d{2}$/.test(h.date) && h.date.startsWith(year));
+        const nas = list.filter(h => !h.cuti), cuti = list.filter(h => h.cuti);
+        if (!nas.length) throw new Error('Format data tidak dikenali');
+        openConfirmModal(`Terapkan libur ${year}?`, `Ditemukan ${nas.length} libur nasional dan ${cuti.length} cuti bersama. Sumbernya data komunitas, jadi cocokkan dengan SKB resmi.`, 'Terapkan', () => {
+          const cal = state.companyCalendar;
+          // Hasil muat ulang sebelumnya diganti; libur yang diketik manual dipertahankan
+          const keep = (cal.holidays || []).filter(h => !(h.auto && h.date.startsWith(year)));
+          const have = new Set(keep.map(h => h.date));
+          cal.holidays = [...keep, ...nas.filter(h => !have.has(h.date)).map(h => ({ date: h.date, name: h.name, auto: true }))]
+            .sort((a, b) => a.date.localeCompare(b.date));
+          cal.cuti = [...(cal.cuti || []).filter(d => !d.startsWith(year)), ...cuti.map(h => h.date)].sort();
+          saveState();
+          renderActiveView();
+          showToast(`Libur ${year} diperbarui.`);
+        });
+      } catch (e) {
+        console.error(e);
+        showToast(`Gagal memuat libur ${year}. Periksa internet; bisa juga datanya belum tersedia.`);
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     function addAgendaCategory(ev) {
