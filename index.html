@@ -7886,13 +7886,21 @@ async function start() {
     } finally { busy = false; }
   };
 
+  // Tempel URL Web App Apps Script (berakhiran /exec) di antara tanda kutip
+  const URL_KALENDER = '';
+  let pingTimer;
+  const pingCalendar = () => {
+    if (!URL_KALENDER) return;
+    clearTimeout(pingTimer);
+    pingTimer = setTimeout(() => fetch(URL_KALENDER, { mode: 'no-cors', cache: 'no-store' }).catch(e => console.warn('Kalender:', e)), 5000);
+  };
   let published = '';
   const publish = async json => {
     const s = Object.fromEntries(Object.entries(JSON.parse(json).s).filter(([k]) => !PRIVATE.includes(k)));
     if (s.dashboardLayout) s.dashboardLayout = s.dashboardLayout.map(w => w.id === 'costMon' ? { ...w, visible: false } : w);
     const payload = JSON.stringify({ s });
     if (payload === published) return;
-    try { await F.setDoc(F.doc(db, ...PUBLIC), { payload, updatedAt: F.serverTimestamp() }); published = payload; }
+    try { await F.setDoc(F.doc(db, ...PUBLIC), { payload, updatedAt: F.serverTimestamp() }); published = payload; pingCalendar(); }
     catch (e) { console.warn('Salinan tamu belum tersimpan:', e); }
   };
 
