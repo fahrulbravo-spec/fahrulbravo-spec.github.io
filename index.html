@@ -535,6 +535,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
           <button type="button" data-nav="materials" onclick="switchView('materials')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
           <button type="button" data-nav="cost" onclick="switchView('cost')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
           <button type="button" data-nav="drawing" onclick="switchView('drawing')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
+          <button type="button" data-nav="minutes" onclick="switchView('minutes')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
           <button type="button" data-nav="notifications" onclick="switchView('notifications')" class="nav-item w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
           <button type="button" data-nav="settings" onclick="switchView('settings')" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition"></button>
         </div>
@@ -806,6 +807,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
           <label class="block font-semibold mb-1">Catatan / Lokasi</label>
           <textarea id="agenda-notes" rows="2" placeholder="Ruang meeting, line trial, atau agenda pembahasan..." class="w-full px-3 py-2 rounded-xl bg-pb-canvas dark:bg-slate-900 border border-pb-border dark:border-pb-darkBorder"></textarea>
         </div>
+        <div id="mom-agenda-box" class="hidden pt-2 border-t border-pb-border dark:border-pb-darkBorder"></div>
         <div class="flex items-center justify-between pt-2 border-t border-pb-border dark:border-pb-darkBorder">
           <button id="btn-delete-agenda" type="button" onclick="deleteCurrentAgenda()" class="hidden px-3 py-2 rounded-xl bg-red-50 text-red-600 dark:bg-red-950/60 dark:text-red-400 font-bold hover:bg-red-100">Hapus Agenda</button>
           <div class="flex items-center gap-2 ml-auto">
@@ -1555,6 +1557,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         ganttSplitWidth: safeSplitW,
         costEntries,
         importantDates: Array.isArray(inc.importantDates) ? inc.importantDates : init.importantDates,
+        meetingMinutes: Array.isArray(inc.meetingMinutes) ? inc.meetingMinutes.filter(m => m && m.id) : [],
         notifications: Array.isArray(inc.notifications) ? inc.notifications : init.notifications,
         companyCalendar: compCal,
         calendarMonth: /^\d{4}-\d{2}$/.test(String(inc.calendarMonth || '')) ? inc.calendarMonth : init.calendarMonth,
@@ -1963,6 +1966,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
      * NAVIGASI, SIDEBAR, FILTER & DISPATCH VIEW
      * ========================================================================= */
     function switchView(view) {
+      if (view === 'minutes' && state.activeView !== 'minutes') window.momEnter?.();
       state.activeView = view;
       saveState();
       toggleMobileSidebar(false);
@@ -1985,6 +1989,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         { id: 'materials', label: 'Monitoring Material', icon: 'package-check' },
         { id: 'cost', label: 'Target & Standard Cost ($)', icon: 'dollar-sign' },
         { id: 'drawing', label: 'Monitoring Drawing', icon: 'drafting-compass' },
+        { id: 'minutes', label: 'Minute of Meeting', icon: 'notebook-pen' },
         { id: 'notifications', label: 'Notifikasi', icon: 'bell' },
         { id: 'settings', label: 'Pengaturan', icon: 'settings' }
       ];
@@ -2255,6 +2260,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       else if (v === 'materials') renderMaterialMonitoringView(c);
       else if (v === 'cost') renderCostView(c);
       else if (v === 'drawing') window.renderDrawingView?.(c);
+      else if (v === 'minutes') window.renderMinutesView?.(c);
       else if (v === 'notifications') renderNotificationsView(c);
       else if (v === 'settings') renderSettingsView(c);
       else renderDashboardView(c);
@@ -5770,6 +5776,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
         del.classList.add('hidden');
       }
       document.getElementById('agenda-modal').classList.remove('hidden');
+      window.momAgendaHook?.(agendaId);
       safeCreateIcons();
     }
 
@@ -5794,7 +5801,7 @@ em.plan{top:9px}em.act{top:26px}.ms-track em.red{color:#e11d48}
       if (!Array.isArray(state.importantDates)) state.importantDates = [];
       if (id) {
         const idx = state.importantDates.findIndex(x => x.id === id);
-        if (idx >= 0) state.importantDates[idx] = payload;
+        if (idx >= 0) state.importantDates[idx] = { ...state.importantDates[idx], ...payload };
       } else {
         state.importantDates.push(payload);
       }
@@ -7858,7 +7865,7 @@ if (FIREBASE_CONFIG.apiKey) start().catch(e => console.error('Sinkronisasi Fireb
       client_id: id, scope: 'https://www.googleapis.com/auth/drive',
       callback: r => {
         if (!r.access_token) return showToast('Login Google dibatalkan.');
-        token = r.access_token; expires = Date.now() + (r.expires_in - 60) * 1000; draw(); if (window.state.activeView === 'drawing') renderActiveView();
+        token = r.access_token; expires = Date.now() + (r.expires_in - 60) * 1000; window.dispatchEvent(new Event('drive-connected')); draw(); if (['drawing', 'minutes'].includes(window.state.activeView)) renderActiveView();
       }
     });
     client.requestAccessToken();
@@ -7968,6 +7975,8 @@ if (FIREBASE_CONFIG.apiKey) start().catch(e => console.error('Sinkronisasi Fireb
   }
 
   window.LAMPIRAN = attach;
+  // Dipakai menu Minute of Meeting untuk mengambil gambar lampiran saat tampil dan cetak
+  window.DRIVEKIT = { connected: () => !!token && Date.now() < expires, target, list, api, connect };
   // Gambar ulang hanya bila menu atau proyek berganti.
   function sync() {
     const k = window.state.activeView + '|' + window.state.selectedProjectId + '|' + (window.state.projects || []).map(p => p.id).join();
@@ -8045,6 +8054,544 @@ if (FIREBASE_CONFIG.apiKey) start().catch(e => console.error('Sinkronisasi Fireb
   if (state.activeView === 'dashboard') renderActiveView();
   if (state.activeView === 'drawing') renderActiveView();
 })();
+(() => {
+  /* ===== Minute of Meeting (format F.QCS - 007e Notulen Rapat) ===== */
+  const CATS = [['01', 'Sosialisasi Dokumen'], ['02', 'Sosialisasi Perubahan Gambar'], ['03', 'Sosialisasi Perubahan Material'], ['04', 'Tinjauan Manajemen'], ['05', 'Sasaran Mutu'], ['06', 'Meeting Audit Internal'], ['07', 'K3 & Lingkungan'], ['08', 'Meeting Kualitas'], ['09', 'New Produk'], ['10', 'Pelatihan'], ['11', 'Lainnya']];
+  const DOC = { no: 'F.QCS - 007e', rev: '00', berlaku: '22 Juni 2021' };
+  const W = () => window.state;
+  const E = v => escapeHtml(String(v ?? ''));
+  const all = () => (W().meetingMinutes ||= []);
+  const catLabel = k => (CATS.find(c => c[0] === k) || CATS[10])[1];
+  const proj = id => (W().projects || []).find(p => p.id === id) || null;
+  const driveProj = r => proj(r.projectId) || { id: 'umum', name: 'Umum' };
+  const folderLevels = r => [['Minute of Meeting', 'mom'], [(r.date + ' ' + (r.theme || 'MoM')).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80), 'mom_' + r.id]];
+  const agendaOf = r => (W().importantDates || []).find(a => a.id === r.agendaId) || null;
+  const fmtDate = iso => {
+    const d = new Date(iso + 'T00:00:00');
+    return isNaN(d) ? (iso || '-') : d.toLocaleDateString('id-ID', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
+  };
+  const nl = s => E(s).replace(/\n/g, '<br>');
+  const parse = t => String(t || '').split('\n').map(l => {
+    const sp = (l.match(/^[ \t]*/)[0]).replace(/\t/g, '  ').length;
+    const txt = l.trim().replace(/^(?:[➢•·]\s*|[*-]\s+|o\s+)/, '').trim();
+    return { lvl: Math.min(2, Math.floor(sp / 2)), txt };
+  }).filter(x => x.txt);
+
+  const inp = 'w-full rounded-xl border border-pb-border dark:border-pb-darkBorder bg-pb-canvas dark:bg-slate-900 px-2.5 py-1.5';
+  const card = 'rounded-2xl border border-pb-border dark:border-pb-darkBorder bg-white dark:bg-pb-darkCard p-4 space-y-3';
+  const btnP = 'px-3 py-1.5 rounded-xl font-bold bg-pb-navy hover:bg-pb-blue text-white inline-flex items-center gap-1.5';
+  const btnS = 'px-3 py-1.5 rounded-xl font-bold border border-pb-border dark:border-pb-darkBorder hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5';
+  const btnI = 'p-1.5 rounded-lg border border-pb-border dark:border-pb-darkBorder hover:bg-slate-100 dark:hover:bg-slate-800';
+
+  const CSS = `
+.mom-sheet{font-family:Arial,Helvetica,sans-serif;color:#000;background:#fff;font-size:12px;line-height:1.35;border:1px solid #000;max-width:860px;margin:0 auto;text-align:left;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.mom-sheet table{border-collapse:collapse;width:100%}
+.mom-sheet .hd td{border:1px solid #000;border-top:0;padding:4px 8px;vertical-align:middle}
+.mom-sheet .hd td:first-child{border-left:0}
+.mom-sheet .hd td:last-child{border-right:0;padding:0}
+.mom-sheet .hd .ttl{font:700 26px "Times New Roman",serif;text-align:center}
+.mom-sheet .meta td{border:0;border-bottom:1px solid #000;padding:0 4px;font:12px "Times New Roman",serif}
+.mom-sheet .meta tr:last-child td{border-bottom:0}
+.mom-sheet .meta td:first-child{border-right:1px solid #000;width:46%}
+.mom-sheet .h1{font:700 22px "Times New Roman",serif;text-align:center;padding:4px 0;border-bottom:1px solid #000}
+.mom-sheet .cats td{padding:1px 4px;font-size:11px;white-space:nowrap}
+.mom-sheet .cb{display:inline-block;border:1px solid #000;padding:0 2px;font-size:10px}
+.mom-sheet .cb.on{background:#e00;color:#fff;border-color:#e00}
+.mom-sheet .info{border-top:1px solid #000}
+.mom-sheet .info td{padding:0 4px;vertical-align:top;font-size:11.5px}
+.mom-sheet .info td:first-child{padding-left:24px}
+.mom-sheet .bar{text-align:center;border-top:1px solid #000;border-bottom:1px solid #000;padding:1px 0}
+.mom-sheet .agenda{text-align:center;padding:10px 8px;font-size:13px}
+.mom-sheet .body{padding:6px 10px 10px;font-size:13px}
+.mom-sheet .body span{margin-right:6px}
+.mom-sheet .l0{margin:2px 0;padding-left:16px;text-indent:-16px}
+.mom-sheet .l1{padding-left:40px;text-indent:-14px}
+.mom-sheet .l2{padding-left:68px;text-indent:-12px}
+.mom-sheet .att{border-top:1px solid #000;border-bottom:1px solid #000;padding:6px;font-style:italic;min-height:22px;margin-top:10px}
+.mom-sheet .ppl{padding:3px 6px 10px}
+.mom-sheet .ppl ul{margin:0;padding-left:28px;list-style:disc}
+.mom-sheet .imgs{display:flex;flex-wrap:wrap;gap:8px;padding:8px}
+.mom-sheet figure{margin:0;width:calc(50% - 4px);break-inside:avoid}
+.mom-sheet figure img{display:block;width:100%;height:auto;border:1px solid #000}
+.mom-sheet figcaption{font-size:10px;text-align:center;padding-top:2px}
+.mom-edit{min-width:640px}
+.mom-edit input:not([type=radio]):not([type=file]),.mom-edit textarea{width:100%;box-sizing:border-box;background:#f2f7ff;color:#000;color-scheme:light;border:1px dashed #9bb;padding:2px 4px;font:inherit}
+.mom-edit .jam input{width:110px!important}`;
+
+  const MOM_LOGO = 'data:image/png;base64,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';
+  function docHtml(r, imgs) {
+    const body = parse(r.body).map(l => l.lvl === 0
+      ? `<div class="l0"><span>&#10146;</span><b>${E(l.txt)}</b></div>`
+      : l.lvl === 1 ? `<div class="l1"><span>o</span>${E(l.txt)}</div>` : `<div class="l2"><span>-</span>${E(l.txt)}</div>`).join('');
+    const ppl = String(r.participants || '').split('\n').map(s => s.trim().replace(/^[•·*-]\s*/, '')).filter(Boolean);
+    const logo = `<img src="${MOM_LOGO}" alt="Paramount Bed" style="display:block;margin:0 auto;width:100%;max-width:160px;height:auto">`;
+    const waktu = (r.start || r.end) ? `${r.start || '-'} - ${r.end || '-'} WIB` : '-';
+    const cell = i => i < 11 ? `<td><span class="cb${r.cat === CATS[i][0] ? ' on' : ''}">${CATS[i][0]}</span> ${E(CATS[i][1])}</td>` : '<td></td>';
+    const grid = [0, 1, 2].map(row => `<tr>${[0, 1, 2, 3].map(c => cell(c * 3 + row)).join('')}</tr>`).join('');
+    const imgSec = imgs && imgs.length ? `<div class="bar">Lampiran Gambar</div><div class="imgs">${imgs.map((i, n) => `<figure><img src="${E(i.url)}" alt="${E(i.name)}"><figcaption>Gambar ${n + 1}: ${E(i.name)}</figcaption></figure>`).join('')}</div>` : '';
+    const row = (k, v) => `<tr><td style="width:135px">${k}</td><td style="width:10px">:</td><td>${v}</td></tr>`;
+    return `<div class="mom-sheet">
+<table class="hd"><tr><td style="width:24%">${logo}</td><td class="ttl">FORMULIR</td><td style="width:26%"><table class="meta"><tr><td>No. Dokumen</td><td>${E(DOC.no)}</td></tr><tr><td>Revisi ke</td><td>${E(DOC.rev)}</td></tr><tr><td>Tgl. Berlaku</td><td>${E(DOC.berlaku)}</td></tr><tr><td>Halaman</td><td>1</td></tr></table></td></tr></table>
+<div class="h1">Notulen Rapat</div>
+<table class="cats">${grid}</table>
+<table class="info">${row('Hari / Tanggal', E(fmtDate(r.date)))}${row('No.', E(r.no || '-'))}${row('Waktu', E(waktu))}${row('Tempat', E(r.place || '-'))}${row('Penyelenggara Rapat', E(r.organizer || '-'))}${row('Tema', E(r.theme || '-'))}${row('Peserta', 'Terlampir')}</table>
+<div class="bar">Agenda Rapat</div>
+<div class="agenda">${nl(r.agenda)}</div>
+<div class="bar">Uraian Rapat</div>
+<div class="body">${body}</div>
+${imgSec}
+<div class="bar">Rangkuman Rapat</div>
+<div class="body">${nl(r.summary || '')}</div>
+${r.attachNote ? `<div class="att">${nl(r.attachNote)}</div>` : ''}
+<div class="ppl"><div>Peserta Rapat :</div><ul>${ppl.map(p => `<li>${E(p)}</li>`).join('')}</ul></div>
+</div>`;
+  }
+
+  /* ===== Lampiran gambar (Google Drive) yang ikut tampil di lembar dan PDF ===== */
+  const imgLevels = r => [['Minute of Meeting', 'mom'], [folderLevels(r)[1][0] + ' (gambar)', 'momimg_' + r.id]];
+  const imgCache = {}, imgsFor = {};
+  const shrink = blob => new Promise((ok, no) => {
+    const u = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 1400 / im.width), c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u);
+      ok(c.toDataURL('image/jpeg', 0.85));
+    };
+    im.onerror = () => { URL.revokeObjectURL(u); no(new Error('Gambar tidak bisa dibaca')); };
+    im.src = u;
+  });
+  // Gambar dari perangkat disimpan di IndexedDB agar dokumen sinkron tidak membengkak
+  const idb = async (mode, run) => {
+    const db = await new Promise((ok, no) => {
+      const q = indexedDB.open('npc_mom_images', 1);
+      q.onupgradeneeded = () => q.result.createObjectStore('img');
+      q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error);
+    });
+    return new Promise((ok, no) => {
+      const tx = db.transaction('img', mode), q = run(tx.objectStore('img'));
+      tx.oncomplete = () => { db.close(); ok(q.result); };
+      tx.onerror = tx.onabort = () => { db.close(); no(tx.error); };
+    });
+  };
+  const localImgs = async id => { try { return await idb('readonly', st => st.get(id)) || []; } catch (e) { console.warn(e); return []; } };
+  const putImgs = (id, list) => idb('readwrite', st => st.put(list, id));
+
+  async function localPanel(el, r, done) {
+    const list = await localImgs(r.id);
+    el.innerHTML = `<label class="${btnP} cursor-pointer w-fit">Tambah Gambar dari Perangkat<input type="file" accept="image/*" multiple class="hidden"></label>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">${list.map((i, n) => `<div class="space-y-1"><img src="${E(i.url)}" alt="${E(i.name)}" class="w-full h-24 object-contain bg-white rounded-lg border border-pb-border">
+        <input data-cap="${n}" value="${E(i.name)}" aria-label="Keterangan gambar ${n + 1}" class="${inp}">
+        <button type="button" data-rm="${n}" class="text-red-600 font-semibold">Hapus</button></div>`).join('')}</div>`;
+    const commit = async () => {
+      try { await putImgs(r.id, list); } catch (e) { showToast('Gambar gagal disimpan di perangkat ini.'); }
+      done();
+    };
+    el.querySelector('input[type=file]').onchange = async e => {
+      for (const f of [...e.target.files]) {
+        try { list.push({ name: f.name.replace(/\.[^.]+$/, ''), url: await shrink(f) }); }
+        catch (err) { showToast(f.name + ': ' + err.message); }
+      }
+      commit();
+    };
+    el.querySelectorAll('[data-cap]').forEach(x => x.onchange = () => { list[x.dataset.cap].name = x.value; commit(); });
+    el.querySelectorAll('[data-rm]').forEach(x => x.onclick = () => openConfirmModal('Hapus gambar?', 'Gambar ini akan dihapus dari lembar MoM.', 'Hapus', () => { list.splice(Number(x.dataset.rm), 1); commit(); }));
+  }
+
+  async function loadImages(r) {
+    const local = await localImgs(r.id);
+    const K = window.DRIVEKIT;
+    if (!K || !K.connected()) return local;
+    const dir = await K.target(driveProj(r), imgLevels(r));
+    const files = await K.list(`'${dir}' in parents and mimeType contains 'image/'`);
+    const out = [...local];
+    for (const f of files) {
+      try {
+        if (!imgCache[f.id]) {
+          const res = await K.api(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media&supportsAllDrives=true`);
+          imgCache[f.id] = await shrink(await res.blob());
+        }
+        out.push({ id: f.id, name: f.name, url: imgCache[f.id] });
+      } catch (e) { console.warn('Gambar dilewati:', f.name, e); }
+    }
+    return out;
+  }
+
+  /* ===== Simpan notulen sebagai PDF ke Google Drive ===== */
+  let pdfLib, pdfQueue = Promise.resolve();
+  const loadPdfLib = () => pdfLib ||= new Promise((ok, no) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    sc.onload = ok;
+    sc.onerror = () => { pdfLib = null; sc.remove(); no(new Error('Pembuat PDF gagal dimuat, periksa koneksi internet.')); };
+    document.head.appendChild(sc);
+  });
+
+  async function uploadPdf(r) {
+    const K = window.DRIVEKIT;
+    showToast('Menyimpan notulen ke Google Drive...');
+    await loadPdfLib();
+    const el = document.createElement('div');
+    el.style.width = '718px';
+    el.innerHTML = `<style>${CSS}.mom-sheet{max-width:none}</style>${docHtml(r, await loadImages(r))}`;
+    const blob = await window.html2pdf().set({
+      margin: 10, image: { type: 'jpeg', quality: 0.92 }, html2canvas: { scale: 2, useCORS: true },
+      jsPDF: { unit: 'mm', format: 'a4' }, pagebreak: { mode: ['css', 'legacy'], avoid: ['figure', 'tr', 'li', '.l0', '.l1', '.l2'] }
+    }).from(el).outputPdf('blob');
+    const dir = await K.target(driveProj(r), folderLevels(r));
+    const tag = 'mompdf_' + r.id;
+    const old = (await K.list(`'${dir}' in parents and appProperties has { key='pk' and value='${tag}' }`))[0];
+    const name = `Notulen ${r.date} ${r.theme || 'MoM'}`.replace(/[\\/:*?"<>|]/g, ' ').slice(0, 100) + '.pdf';
+    const start = await K.api(`https://www.googleapis.com/upload/drive/v3/files${old ? '/' + old.id : ''}?uploadType=resumable&supportsAllDrives=true`, {
+      method: old ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json', 'X-Upload-Content-Type': 'application/pdf' },
+      body: JSON.stringify(old ? { name } : { name, parents: [dir], appProperties: { pk: tag } }) });
+    await K.api(start.headers.get('Location'), { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: blob });
+    showToast('Notulen tersimpan di Google Drive.');
+    redraw();
+  }
+
+  // Antrean simpan/hapus. Tetap tersimpan walau halaman ditutup, lalu dijalankan saat Drive terhubung.
+  const QKEY = 'npc_mom_drive_queue';
+  const jobs = () => { try { return JSON.parse(localStorage.getItem(QKEY)) || {}; } catch (e) { return {}; } };
+  const setJobs = j => { try { localStorage.setItem(QKEY, JSON.stringify(j)); } catch (e) { console.warn(e); } };
+
+  async function trashMom(id) {
+    const K = window.DRIVEKIT;
+    for (const tag of ['mom_' + id, 'momimg_' + id]) {
+      for (const f of await K.list(`appProperties has { key='pk' and value='${tag}' }`)) {
+        await K.api(`https://www.googleapis.com/drive/v3/files/${f.id}?supportsAllDrives=true`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
+      }
+    }
+    showToast('Folder notulen dipindahkan ke Sampah Google Drive.');
+  }
+
+  function flush() {
+    pdfQueue = pdfQueue.then(async () => {
+      const K = window.DRIVEKIT;
+      if (!K || !K.connected()) return;
+      for (const p of W().projects || []) await K.target(p, []); // satu folder per proyek
+      for (const [id, op] of Object.entries(jobs())) {
+        const r = all().find(x => x.id === id);
+        if (op === 'del') await trashMom(id);
+        else if (r && r.source !== 'upload') await uploadPdf(r);
+        const j = jobs();
+        if (j[id] === op) { delete j[id]; setJobs(j); }
+      }
+    }).catch(e => { console.warn(e); showToast('Google Drive gagal: ' + e.message + ' Akan dicoba lagi.'); });
+  }
+
+  function driveJob(id, op) {
+    setJobs({ ...jobs(), [id]: op });
+    const K = window.DRIVEKIT;
+    if (K && K.connected()) return flush();
+    showToast('Masuk ke Google Drive agar perubahan tersinkron.');
+    K?.connect();
+  }
+  const saveToDrive = r => driveJob(r.id, 'save');
+  window.addEventListener('drive-connected', flush);
+
+  async function printMom(r) {
+    const w = window.open('', '_blank');
+    if (!w) return showToast('Izinkan pop-up browser agar bisa mencetak.');
+    w.document.write('<p style="font:14px Arial;padding:20px">Menyiapkan dokumen...</p>');
+    let imgs;
+    try { imgs = await loadImages(r); } catch (e) { showToast(e.message); imgs = await localImgs(r.id); }
+    if (!(window.DRIVEKIT && window.DRIVEKIT.connected())) showToast('Gambar dari Google Drive tidak ikut karena Drive belum terhubung.');
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>${E('MoM ' + r.date + ' ' + r.theme)}</title><style>@page{size:A4;margin:10mm}body{margin:0;background:#fff}${CSS}.mom-sheet{max-width:none}</style></head><body>${docHtml(r, imgs)}</body></html>`);
+    w.document.close();
+    setTimeout(() => { w.focus(); w.print(); }, Math.min(3000, 400 + 150 * (imgs ? imgs.length : 0)));
+  }
+
+  /* ===== Status tampilan ===== */
+  let mode = 'list', curId = null, draft = null, qText = '', fCat = 'all', host = null;
+  const blank = (extra = {}) => ({
+    id: 'mom_' + Date.now(), source: 'form', cat: '11', agendaId: '', agendaAuto: false,
+    projectId: W().selectedProjectId && W().selectedProjectId !== 'all' ? W().selectedProjectId : 'all',
+    date: todayISO(), no: '-', start: '', end: '', place: '', organizer: '', theme: '', agenda: '', body: '', attachNote: '', participants: '', ...extra
+  });
+  const visible = () => {
+    const sel = W().selectedProjectId, t = qText.trim().toLowerCase();
+    return all().filter(r => (sel === 'all' || r.projectId === sel || r.projectId === 'all')
+      && (fCat === 'all' || r.cat === fCat)
+      && (!t || [r.theme, r.agenda, r.body, r.participants, r.place, r.organizer].join(' ').toLowerCase().includes(t)))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  };
+
+  function rowHtml(r) {
+    const ag = agendaOf(r), p = proj(r.projectId), d = new Date(r.date + 'T00:00:00');
+    const mon = isNaN(d) ? '' : d.toLocaleDateString('id-ID', { month: 'short' }), day = isNaN(d) ? '' : d.getDate();
+    return `<div class="py-3 flex flex-wrap items-center gap-3" data-id="${E(r.id)}">
+      <div class="w-14 text-center shrink-0"><div class="text-[10px] uppercase text-slate-500">${E(mon)}</div><div class="text-lg font-extrabold font-mono text-pb-navy dark:text-sky-300">${E(day)}</div></div>
+      <div class="flex-1 min-w-[12rem]">
+        <button type="button" data-act="open" class="font-bold text-left hover:underline">${E(r.theme || '(tanpa tema)')}</button>
+        <div class="text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5"><span>${E(r.cat)} ${E(catLabel(r.cat))}</span><span>${p ? E(p.code) : 'Umum'}</span>${r.place ? `<span>${E(r.place)}</span>` : ''}${r.source === 'upload' ? '<span class="text-amber-600 font-semibold">File unggahan</span>' : ''}${ag ? `<span class="text-emerald-600 font-semibold">Agenda kalender: ${E(ag.date)}</span>` : '<span>Tanpa agenda</span>'}</div>
+      </div>
+      <div class="flex gap-1.5">
+        <button type="button" data-act="open" class="${btnI}" title="Buka" aria-label="Buka"><i data-lucide="eye" class="w-4 h-4"></i></button>
+        <button type="button" data-act="edit" class="${btnI}" title="Edit" aria-label="Edit"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+        ${r.source !== 'upload' ? `<button type="button" data-act="print" class="${btnI}" title="Cetak / PDF" aria-label="Cetak"><i data-lucide="printer" class="w-4 h-4"></i></button>` : ''}
+        <button type="button" data-act="delete" class="${btnI} text-red-600" title="Hapus" aria-label="Hapus"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+      </div></div>`;
+  }
+  const resultsHtml = () => {
+    const items = visible();
+    return items.length ? `<div class="divide-y divide-slate-200 dark:divide-slate-700">${items.map(rowHtml).join('')}</div>`
+      : '<div class="py-10 text-center text-slate-400">Belum ada Minute of Meeting. Klik "Buat MoM Baru" atau unggah file DOC/PDF.</div>';
+  };
+  const listHtml = () => `<div class="${card}">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-base font-extrabold flex items-center gap-2"><i data-lucide="notebook-pen" class="w-4 h-4 text-pb-blue"></i>Minute of Meeting</h2>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-act="new" class="${btnP}"><i data-lucide="plus" class="w-4 h-4"></i>Buat MoM Baru</button>
+          <button type="button" data-act="upload" class="${btnS}"><i data-lucide="upload" class="w-4 h-4"></i>Unggah File (DOC/PDF)</button>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <input data-q type="search" value="${E(qText)}" placeholder="Cari tema, uraian, peserta..." aria-label="Cari MoM" class="${inp} sm:max-w-xs">
+        <select data-fcat aria-label="Jenis rapat" class="${inp} sm:max-w-[16rem]"><option value="all">Semua jenis rapat</option>${CATS.map(c => `<option value="${c[0]}" ${fCat === c[0] ? 'selected' : ''}>${c[0]} ${E(c[1])}</option>`).join('')}</select>
+      </div>
+      <div data-results>${resultsHtml()}</div>
+    </div>`;
+
+  function detailHtml(r) {
+    const ag = agendaOf(r), p = proj(r.projectId);
+    const meta = r.source === 'upload' ? `<div class="grid sm:grid-cols-2 gap-2">
+        <div><b>Judul / Tema:</b> ${E(r.theme)}</div><div><b>Tanggal:</b> ${E(fmtDate(r.date))}</div>
+        <div><b>Jenis rapat:</b> ${E(r.cat)} ${E(catLabel(r.cat))}</div><div><b>Proyek:</b> ${p ? E(p.name) : 'Umum'}</div>
+        <div><b>Agenda kalender:</b> ${ag ? E(ag.title) : 'Tanpa agenda'}</div><div><b>No.:</b> ${E(r.no || '-')}</div>
+        ${r.attachNote ? `<div class="sm:col-span-2"><b>Catatan:</b> ${nl(r.attachNote)}</div>` : ''}
+        <div class="sm:col-span-2 text-slate-500">Dokumen MoM (PDF/DOC/DOCX) diunggah lewat panel Lampiran di bawah.</div></div>`
+      : `<div class="overflow-x-auto"><div style="min-width:640px" data-sheet>${docHtml(r, imgsFor[r.id])}</div></div>`;
+    return `<div class="${card}">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" data-act="back" class="${btnS}"><i data-lucide="arrow-left" class="w-4 h-4"></i>Daftar MoM</button>
+          <div class="flex flex-wrap gap-2">
+            ${ag ? `<button type="button" data-act="calendar" class="${btnS}"><i data-lucide="calendar" class="w-4 h-4"></i>Lihat di Kalender</button>` : ''}
+            <button type="button" data-act="edit" class="${btnS}"><i data-lucide="pencil" class="w-4 h-4"></i>Edit</button>
+            ${r.source !== 'upload' ? `<button type="button" data-act="print" class="${btnP}"><i data-lucide="printer" class="w-4 h-4"></i>Cetak / Simpan PDF</button><button type="button" data-act="drive" class="${btnS}"><i data-lucide="cloud-upload" class="w-4 h-4"></i>Simpan ke Google Drive</button>` : ''}
+          </div>
+        </div>${meta}</div>
+      <div class="${card}"><h3 class="font-extrabold">Lampiran Meeting</h3>
+        <p class="text-slate-500">Tersimpan di Google Drive${ag ? ' dan tampil juga di agenda kalender terkait' : ''}.</p><div data-files></div></div>
+      ${r.source !== 'upload' ? `<div class="${card}"><h3 class="font-extrabold">Lampiran Gambar</h3><p class="text-slate-500">Gambar di sini tampil di lembar MoM dan ikut tercetak / tersimpan di PDF. Gambar dari perangkat hanya tersimpan di browser ini; gunakan Google Drive di bawahnya agar bisa dibuka di perangkat lain.</p><div data-imglocal></div><div data-imgfiles></div></div>` : ''}`;
+  }
+
+  // Form isian berbentuk lembar notulen (diketik langsung di tabel)
+  function sheetForm(d) {
+    const inpt = (n, label, type = 'text', ph = '') => `<input data-f="${n}" type="${type}" value="${E(d[n] || '')}" placeholder="${E(ph)}" aria-label="${label}">`;
+    const area = (n, label, rows, ph = '', id = '') => `<textarea ${id ? `id="${id}"` : ''} data-f="${n}" rows="${rows}" placeholder="${E(ph)}" aria-label="${label}">${E(d[n] || '')}</textarea>`;
+    const cell = i => i < 11 ? `<td><label><input type="radio" name="mom-cat" data-f="cat" value="${CATS[i][0]}" ${d.cat === CATS[i][0] ? 'checked' : ''}> ${CATS[i][0]} ${E(CATS[i][1])}</label></td>` : '<td></td>';
+    const grid = [0, 1, 2].map(row => `<tr>${[0, 1, 2, 3].map(c => cell(c * 3 + row)).join('')}</tr>`).join('');
+    const row = (k, v) => `<tr><td style="width:150px">${k}</td><td style="width:10px">:</td><td>${v}</td></tr>`;
+    return `<div class="overflow-x-auto"><div class="mom-sheet mom-edit">
+<table class="hd"><tr><td style="width:24%"><img src="${MOM_LOGO}" alt="Paramount Bed" style="display:block;margin:0 auto;width:100%;max-width:160px"></td><td class="ttl">FORMULIR</td><td style="width:26%"><table class="meta"><tr><td>No. Dokumen</td><td>${E(DOC.no)}</td></tr><tr><td>Revisi ke</td><td>${E(DOC.rev)}</td></tr><tr><td>Tgl. Berlaku</td><td>${E(DOC.berlaku)}</td></tr><tr><td>Halaman</td><td>1</td></tr></table></td></tr></table>
+<div class="h1">Notulen Rapat</div>
+<table class="cats">${grid}</table>
+<table class="info">${row('Hari / Tanggal', inpt('date', 'Hari / Tanggal', 'date'))}${row('No.', inpt('no', 'Nomor'))}${row('Waktu', `<span class="jam">${inpt('start', 'Waktu mulai', 'time')} - ${inpt('end', 'Waktu selesai', 'time')} WIB</span>`)}${row('Tempat', inpt('place', 'Tempat', 'text', 'Ruang Meeting LT. 3'))}${row('Penyelenggara Rapat', inpt('organizer', 'Penyelenggara Rapat', 'text', 'Purch Dept.'))}${row('Tema', inpt('theme', 'Tema', 'text', 'Tema atau judul rapat'))}${row('Peserta', 'Terlampir')}</table>
+<div class="bar">Agenda Rapat</div><div class="body">${area('agenda', 'Agenda Rapat', 2)}</div>
+<div class="bar">Uraian Rapat</div><div class="body">
+<div style="display:flex;gap:6px;margin-bottom:4px"><button type="button" data-act="outdent" class="${btnS}">&larr; Poin utama</button><button type="button" data-act="indent" class="${btnS}">Sub-poin &rarr;</button></div>
+${area('body', 'Uraian Rapat', 12, 'Tanpa spasi = poin utama, 2 spasi = sub-poin, 4 spasi = rincian', 'mom-body')}</div>
+<div class="bar">Lampiran Gambar</div><div class="body" data-formimg></div>
+<div class="bar">Rangkuman Rapat</div><div class="body">${area('summary', 'Rangkuman Rapat', 4, 'Kesimpulan dan tindak lanjut')}${area('attachNote', 'Keterangan lampiran', 1, 'Keterangan lampiran (opsional)')}</div>
+<div class="bar">Peserta Rapat</div><div class="body">${area('participants', 'Peserta Rapat', 6, 'Satu orang per baris')}</div>
+</div></div>`;
+  }
+
+  function formHtml(d) {
+    d.summary ||= '';
+    const up = d.source === 'upload';
+    const taken = new Set(all().filter(x => x.id !== d.id && x.agendaId).map(x => x.agendaId));
+    const ags = (W().importantDates || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const agOpts = `<option value="">Tanpa agenda kalender</option><option value="__new" ${d.agendaId === '__new' ? 'selected' : ''}>+ Buat agenda baru di kalender</option>`
+      + ags.map(a => `<option value="${E(a.id)}" ${d.agendaId === a.id ? 'selected' : ''} ${taken.has(a.id) ? 'disabled' : ''}>${E(a.date)} — ${E(a.title)}${taken.has(a.id) ? ' (sudah punya MoM)' : ''}</option>`).join('');
+    const f = (label, name, type = 'text', ph = '') => `<label class="block"><span class="block font-semibold mb-1">${label}</span><input data-f="${name}" type="${type}" value="${E(d[name])}" placeholder="${E(ph)}" class="${inp}"></label>`;
+    const t = (label, name, rows, ph = '', id = '') => `<label class="block"><span class="block font-semibold mb-1">${label}</span><textarea ${id ? `id="${id}"` : ''} data-f="${name}" rows="${rows}" placeholder="${E(ph)}" class="${inp} font-mono">${E(d[name])}</textarea></label>`;
+    return `<div class="${card}">
+      <h2 class="text-base font-extrabold">${all().some(x => x.id === d.id) ? 'Edit' : (up ? 'Unggah' : 'Buat')} Minute of Meeting</h2>
+      <div class="grid sm:grid-cols-2 gap-3">
+        ${up ? `<label class="block"><span class="block font-semibold mb-1">Jenis rapat</span><select data-f="cat" class="${inp}">${CATS.map(c => `<option value="${c[0]}" ${d.cat === c[0] ? 'selected' : ''}>${c[0]} ${E(c[1])}</option>`).join('')}</select></label>` : ''}
+        <label class="block"><span class="block font-semibold mb-1">Agenda kalender</span><select data-f="agendaId" class="${inp}">${agOpts}</select></label>
+        <label class="block"><span class="block font-semibold mb-1">Proyek</span><select data-f="projectId" class="${inp}"><option value="all">Umum / Semua Proyek</option>${(W().projects || []).map(p => `<option value="${E(p.id)}" ${d.projectId === p.id ? 'selected' : ''}>${E(p.code)} — ${E(p.name)}</option>`).join('')}</select></label>
+        ${up ? `${f('Hari / Tanggal', 'date', 'date')}${f('Judul / Tema', 'theme', 'text', 'Tema atau judul rapat')}${f('No.', 'no')}` : ''}
+      </div>
+      ${up ? t('Catatan (opsional)', 'attachNote', 2) : sheetForm(d)}
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-pb-border dark:border-pb-darkBorder">
+        <button type="button" data-act="cancel" class="${btnS}">Batal</button>
+        <button type="button" data-act="save" class="${btnP}">Simpan</button>
+      </div>
+      ${up ? '<p class="text-[11px] text-slate-500">Setelah disimpan, unggah file DOC/PDF dari komputer di panel Lampiran (perlu terhubung ke Google Drive).</p>' : ''}
+    </div>`;
+  }
+
+  /* ===== Gambar ulang tampilan ===== */
+  const redraw = () => { if (W().activeView === 'minutes') renderActiveView(); };
+  function draw() {
+    if (!host || !host.isConnected) return;
+    const r = all().find(x => x.id === curId);
+    let html;
+    if (mode === 'edit' && draft) html = formHtml(draft);
+    else if (mode === 'detail' && r) html = detailHtml(r);
+    else { mode = 'list'; html = listHtml(); }
+    host.innerHTML = `<style>${CSS}</style><div id="mom-root" class="space-y-4 text-xs">${html}</div>`;
+    const root = host.querySelector('#mom-root');
+    root.oninput = e => {
+      if (e.target.matches('[data-q]')) { qText = e.target.value; root.querySelector('[data-results]').innerHTML = resultsHtml(); safeCreateIcons(); return; }
+      const n = e.target.dataset.f;
+      if (n && draft) draft[n] = e.target.value;
+    };
+    root.onchange = e => {
+      if (e.target.matches('[data-fcat]')) { fCat = e.target.value; draw(); return; }
+      const n = e.target.dataset.f;
+      if (!n || !draft) return;
+      draft[n] = e.target.value;
+      if (n === 'agendaId') { pickAgenda(draft); draw(); }
+    };
+    root.onclick = e => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const id = b.closest('[data-id]')?.dataset.id || curId;
+      const rec = all().find(x => x.id === id);
+      const act = b.dataset.act;
+      if (act === 'new') { draft = blank(); mode = 'edit'; }
+      else if (act === 'upload') { draft = blank({ source: 'upload' }); mode = 'edit'; }
+      else if (act === 'open') { curId = id; mode = 'detail'; }
+      else if (act === 'back') { mode = 'list'; }
+      else if (act === 'edit' && rec) { curId = id; draft = JSON.parse(JSON.stringify(rec)); mode = 'edit'; }
+      else if (act === 'cancel') { mode = draft && all().some(x => x.id === draft.id) ? 'detail' : 'list'; if (mode === 'detail') curId = draft.id; draft = null; }
+      else if (act === 'save') return save();
+      else if (act === 'print' && rec) return printMom(rec);
+      else if (act === 'drive' && rec) return saveToDrive(rec);
+      else if (act === 'delete' && rec) return remove(rec);
+      else if (act === 'calendar' && rec) { W().calendarMonth = String(rec.date).slice(0, 7); return switchView('calendar'); }
+      else if (act === 'indent') return shift(1);
+      else if (act === 'outdent') return shift(-1);
+      draw();
+    };
+    const slot = root.querySelector('[data-formimg]');
+    if (slot) { const d = draft, show = () => localPanel(slot, d, show); show(); }
+    if (mode === 'detail' && r) {
+      window.LAMPIRAN?.(root.querySelector('[data-files]'), driveProj(r), folderLevels(r), r.source === 'upload' ? '.pdf,.doc,.docx' : '', redraw);
+      if (r.source !== 'upload') {
+        window.LAMPIRAN?.(root.querySelector('[data-imgfiles]'), driveProj(r), imgLevels(r), 'image/*', () => { delete imgsFor[r.id]; redraw(); saveToDrive(r); });
+        const sheet = root.querySelector('[data-sheet]');
+        localPanel(root.querySelector('[data-imglocal]'), r, () => { redraw(); saveToDrive(r); });
+        loadImages(r).then(imgs => { if (imgs) { imgsFor[r.id] = imgs; if (sheet && sheet.isConnected) sheet.innerHTML = docHtml(r, imgs); } }).catch(e => console.warn('Gambar MoM:', e));
+      }
+    }
+    safeCreateIcons();
+  }
+
+  // Isi otomatis dari agenda kalender yang dipilih
+  function pickAgenda(d) {
+    const a = (W().importantDates || []).find(x => x.id === d.agendaId);
+    if (!a) return;
+    d.date = a.date || d.date;
+    d.projectId = a.projectId || 'all';
+    if (!d.theme) d.theme = a.title || '';
+    if (!d.organizer) d.organizer = a.pic || '';
+  }
+
+  function shift(dir) {
+    const ta = document.getElementById('mom-body');
+    if (!ta || !draft) return;
+    const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+    const a = v.lastIndexOf('\n', s - 1) + 1;
+    let b = v.indexOf('\n', e); if (b < 0) b = v.length;
+    const seg = v.slice(a, b).split('\n').map(l => dir > 0 ? '  ' + l : l.replace(/^( {1,2}|\t)/, '')).join('\n');
+    ta.value = v.slice(0, a) + seg + v.slice(b);
+    draft.body = ta.value;
+    ta.focus();
+    ta.setSelectionRange(a, a + seg.length);
+  }
+
+  /* ===== Simpan, hapus, dan sinkron ke agenda kalender ===== */
+  function save() {
+    const d = draft;
+    if (!d) return;
+    d.theme = String(d.theme || '').trim();
+    if (!d.theme) return showToast('Isi tema rapat terlebih dahulu.');
+    if (!d.date) return showToast('Isi tanggal rapat.');
+    const list = all(), old = list.find(x => x.id === d.id);
+    const ags = W().importantDates ||= [];
+    const rec = { ...d };
+    if (old?.agendaId && old.agendaId !== rec.agendaId) {
+      const prev = ags.find(x => x.id === old.agendaId);
+      if (prev) delete prev.momId;
+    }
+    if (rec.agendaId === '__new') {
+      const cats = window.getAgendaCategories?.() || [];
+      const a = { id: 'ag_' + Date.now(), title: rec.theme, type: cats.find(c => c.id === 'meeting')?.id || cats[0]?.id || 'meeting', date: rec.date, projectId: rec.projectId || 'all', pic: rec.organizer || '', notes: 'Minute of Meeting' + (rec.place ? ' — ' + rec.place : ''), momId: rec.id };
+      ags.push(a);
+      rec.agendaId = a.id;
+      rec.agendaAuto = true;
+    } else if (rec.agendaId) {
+      const a = ags.find(x => x.id === rec.agendaId);
+      if (a) {
+        rec.agendaAuto = !!(old?.agendaAuto && old.agendaId === rec.agendaId);
+        a.momId = rec.id;
+        a.date = rec.date;
+        if (rec.agendaAuto) { a.title = rec.theme; a.projectId = rec.projectId || 'all'; a.pic = rec.organizer || a.pic; }
+      } else { rec.agendaId = ''; rec.agendaAuto = false; }
+    } else { rec.agendaAuto = false; }
+    if (old) list[list.indexOf(old)] = rec; else list.push(rec);
+    saveState();
+    if (rec.start && rec.end && rec.end < rec.start) showToast('Tersimpan. Catatan: waktu selesai lebih awal dari waktu mulai, periksa kembali.');
+    else showToast(rec.source === 'upload' ? 'Tersimpan. Unggah file DOC/PDF di panel Lampiran.' : 'Minute of Meeting tersimpan.');
+    curId = rec.id; draft = null; mode = 'detail';
+    renderActiveView();
+    if (rec.source !== 'upload') saveToDrive(rec);
+  }
+
+  function remove(r) {
+    openConfirmModal('Hapus Minute of Meeting?', `"${r.theme}" akan dihapus. Agenda di kalender tetap ada, dan folder notulennya di Google Drive (PDF dan lampiran) dipindahkan ke Sampah.`, 'Hapus', () => {
+      const a = agendaOf(r);
+      if (a) delete a.momId;
+      W().meetingMinutes = all().filter(x => x.id !== r.id);
+      idb('readwrite', st => st.delete(r.id)).catch(() => {});
+      driveJob(r.id, 'del');
+      saveState();
+      mode = 'list'; curId = null;
+      renderActiveView();
+      showToast('Minute of Meeting dihapus.');
+    });
+  }
+
+  /* ===== Pintu masuk dari menu dan dari modal agenda kalender ===== */
+  window.momEnter = () => { if (mode !== 'edit') mode = 'list'; };
+  window.momOpen = id => { curId = id; mode = 'detail'; closeAgendaModal(); switchView('minutes'); };
+  window.momNewFromAgenda = agendaId => {
+    draft = blank({ agendaId });
+    pickAgenda(draft);
+    mode = 'edit';
+    closeAgendaModal();
+    switchView('minutes');
+  };
+  window.momAgendaHook = agendaId => {
+    const box = document.getElementById('mom-agenda-box');
+    if (!box) return;
+    const a = agendaId && (W().importantDates || []).find(x => x.id === agendaId);
+    if (!a) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    const r = all().find(x => x.agendaId === a.id || x.id === a.momId);
+    box.classList.remove('hidden');
+    if (!r) {
+      box.innerHTML = `<div class="font-semibold mb-1">Minute of Meeting</div><button type="button" class="${btnS}"><i data-lucide="notebook-pen" class="w-4 h-4"></i>Buat MoM dari agenda ini</button>`;
+      box.querySelector('button').onclick = () => window.momNewFromAgenda(a.id);
+    } else {
+      box.innerHTML = `<div class="flex items-center justify-between gap-2 mb-2"><div class="font-semibold">MoM: ${E(r.theme)}</div><button type="button" class="${btnS}">Buka MoM</button></div><div data-files></div>`;
+      box.querySelector('button').onclick = () => window.momOpen(r.id);
+      window.LAMPIRAN?.(box.querySelector('[data-files]'), driveProj(r), folderLevels(r), r.source === 'upload' ? '.pdf,.doc,.docx' : '', () => window.momAgendaHook(agendaId));
+    }
+    safeCreateIcons();
+  };
+
+  window.renderMinutesView = c => { host = c; draw(); };
+  if (W().activeView === 'minutes') renderActiveView();
+})();
+
 </script>
 </body>
 </html>
